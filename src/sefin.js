@@ -42,7 +42,11 @@ export function criarSefin({ baseUrl, cert, dispatcher }) {
     return { status: res.statusCode, json };
   }
 
-  const transitorio = (status, quem) => new ErroTransitorio(`sefin: ${quem} respondeu HTTP ${status}`);
+  const transitorio = (status, quem) => {
+    const err = new ErroTransitorio(`sefin: ${quem} respondeu HTTP ${status}`);
+    err.status = status;
+    return err;
+  };
 
   function rejeicao(json) {
     const e = json?.erros?.[0];

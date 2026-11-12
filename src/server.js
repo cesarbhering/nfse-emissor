@@ -1,10 +1,30 @@
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { construirApp } from './app.js';
 import { config } from './config.js';
 import { carregarCert, estadoCert } from './cert.js';
+import { abrirDb } from './db.js';
+import { criarSefin } from './sefin.js';
+import { criarFila } from './fila.js';
 
 const cfg = config();
 const carregado = carregarCert(process.env.NFSE_CERT_DIR || '/run/nfse');
 const cert = { ...carregado, estado: () => estadoCert(carregado, cfg.cnpj) };
 
-const app = construirApp({ cert, ambiente: cfg.ambiente });
+mkdirSync(dirname(cfg.dbPath), { recursive: true });
+const db = abrirDb(cfg.dbPath, { serie: cfg.serie });
+const sefin = criarSefin({ baseUrl: cfg.baseUrl, cert: carregado });
+const fila = criarFila({ db, sefin, cert: carregado, config: cfg });
+if (carregado.ok) fila.iniciar(30000);
+
+const app = construirApp({ db, cert, fila, ambiente: cfg.ambiente });
+
+for (const sinal of ['SIGTERM', 'SIGINT']) {
+  process.once(sinal, async () => {
+    fila.parar();
+    await app.close();
+    process.exit(0);
+  });
+}
+
 await app.listen({ host: '0.0.0.0', port: Number(process.env.PORT || 3000) });

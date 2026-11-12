@@ -1,0 +1,140 @@
+import { montarDps as montarDpsPadrao } from './dps.js';
+import { assinar as assinarPadrao } from './assinatura.js';
+import { ErroTransitorio } from './sefin.js';
+
+const ATRASOS = [60, 300, 1800, 7200, 43200];
+const MAX_TENTATIVAS = 10;
+const MAX_IDADE_MS = 3 * 24 * 3600 * 1000;
+
+export const atraso = (tentativas) => ATRASOS[tentativas - 1] ?? 43200;
+
+export function criarFila({
+  db, sefin, cert, config,
+  montarDps = montarDpsPadrao,
+  assinar = assinarPadrao,
+  gerarDanfse = async () => null,
+  webhook = { enfileirar() {} },
+  agora = () => new Date(),
+}) {
+  let timer = null;
+  let emTick = false;
+
+  async function finalizarEmitida(nota, { chaveAcesso, xmlNfse, numeroNfse }) {
+    let atual = db.notas.atualizar(nota.id, {
+      estado: 'emitida',
+      chave_acesso: chaveAcesso ?? nota.chave_acesso ?? null,
+      numero_nfse: numeroNfse ?? null,
+      xml_nfse: xmlNfse,
+      emitida_em: agora().toISOString(),
+      proxima_tentativa_em: null,
+      erro_codigo: null,
+      erro_msg: null,
+    });
+    try {
+      const caminho = await gerarDanfse(atual, xmlNfse);
+      if (caminho) atual = db.notas.atualizar(nota.id, { danfse_path: caminho });
+    } catch {
+      // DANFSE e secundario: a nota ja esta emitida; nao reverter.
+    }
+    await webhook.enfileirar('nota.emitida', atual);
+  }
+
+  async function falhar(nota, msg, extra = {}) {
+    const atual = db.notas.atualizar(nota.id, {
+      estado: 'falhou', erro_msg: msg, proxima_tentativa_em: null, ...extra,
+    });
+    await webhook.enfileirar('nota.falhou', atual);
+  }
+
+  async function falhaTransitoria(nota) {
+    const tentativas = (nota.tentativas ?? 0) + 1;
+    const t = agora();
+    const idade = t.getTime() - new Date(nota.criado_em).getTime();
+    if (tentativas >= MAX_TENTATIVAS || idade > MAX_IDADE_MS) {
+      return falhar(nota, 'limite de tentativas', { tentativas });
+    }
+    db.notas.atualizar(nota.id, {
+      tentativas,
+      proxima_tentativa_em: new Date(t.getTime() + atraso(tentativas) * 1000).toISOString(),
+    });
+  }
+
+  async function emitir(nota) {
+    if (nota.tentativas > 0 && nota.id_dps) {
+      const g = await sefin.consultarDps(nota.id_dps);
+      if (g.existe) {
+        const { xmlNfse } = await sefin.consultarNfse(g.chaveAcesso);
+        const m = /<nNFSe>\s*(\d+)\s*<\/nNFSe>/.exec(xmlNfse);
+        return finalizarEmitida(nota, { chaveAcesso: g.chaveAcesso, xmlNfse, numeroNfse: m ? m[1] : null });
+      }
+    }
+    // Reenvio reutiliza o DPS assinado ja gravado (o tomador foi limpo na 1a tentativa).
+    let assinado = nota.xml_dps;
+    if (!assinado) {
+      const emitente = {
+        cnpj: config.cnpj, im: config.im, endereco: config.endereco, cTribNac: config.cTribNac,
+      };
+      const { xml, idDps } = montarDps({
+        nota, emitente, tpAmb: config.tpAmb, verAplic: config.verAplic, agora: agora(),
+      });
+      assinado = assinar(xml, { key: cert.key, cert: cert.cert });
+      db.notas.atualizar(nota.id, { id_dps: idDps, xml_dps: assinado });
+      db.notas.limparTomador(nota.id);
+    }
+
+    const r = await sefin.enviarDps(assinado);
+    if (r.tipo === 'emitida') return finalizarEmitida(nota, r);
+    const atual = db.notas.atualizar(nota.id, {
+      estado: 'rejeitada', erro_codigo: r.codigo, erro_msg: r.mensagem, proxima_tentativa_em: null,
+    });
+    await webhook.enfileirar('nota.rejeitada', atual);
+  }
+
+  async function processarUma(nota) {
+    if (!cert?.ok) return;
+    if (nota.estado === 'cancelando') {
+      // TODO Task 9: processar cancelamento. Nada a fazer por enquanto.
+      return;
+    }
+    if (nota.estado !== 'pendente') return;
+    try {
+      await emitir(nota);
+    } catch (e) {
+      if (e instanceof ErroTransitorio) return falhaTransitoria(nota);
+      throw e;
+    }
+  }
+
+  async function tick() {
+    if (!cert?.ok) return;
+    for (const nota of db.notas.pendentesParaProcessar(agora().toISOString())) {
+      try {
+        await processarUma(nota);
+      } catch (e) {
+        try { await falhar(nota, e?.name || 'Error'); } catch { /* segue para a proxima */ }
+      }
+    }
+  }
+
+  return {
+    processarUma,
+    tick,
+    contagem() {
+      const c = db.notas.contagem();
+      return { pendentes: c.pendentes, falhas: c.falhas + c.rejeitadas };
+    },
+    iniciar(intervaloMs = 30000) {
+      if (timer) return;
+      timer = setInterval(async () => {
+        if (emTick) return;
+        emTick = true;
+        try { await tick(); } finally { emTick = false; }
+      }, intervaloMs);
+      timer.unref();
+    },
+    parar() {
+      if (timer) clearInterval(timer);
+      timer = null;
+    },
+  };
+}
