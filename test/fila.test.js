@@ -198,16 +198,13 @@ test('nada roda com certificado invalido', async () => {
   assert.equal(chamadas.enviar, 0);
 });
 
-test('aguardando_tomador e cancelando nao sao tocados', async () => {
+test('aguardando_tomador nao e tocado', async () => {
   const { db, fila, chamadas } = cenario();
   const c = db.clientes.criar({ nome: 'Outro', chaveHash: 'h2' });
   const a = db.notas.criar({ clienteId: c.id, referencia: 'a', valorCentavos: 100, competencia: '2026-11-01', descricao: 'x' });
   assert.equal(a.estado, 'aguardando_tomador');
-  const b = db.notas.criar({ clienteId: c.id, referencia: 'b', valorCentavos: 100, competencia: '2026-11-01', descricao: 'x', tomadorDoc: CPF, tomadorNome: 'F' });
-  db.notas.atualizar(b.id, { estado: 'cancelando' });
   await fila.tick();
   assert.equal(db.notas.porId(a.id).estado, 'aguardando_tomador');
-  assert.equal(db.notas.porId(b.id).estado, 'cancelando');
   assert.equal(chamadas.enviar, 0);
 });
 
@@ -325,4 +322,58 @@ test('falha ao enfileirar webhook nao rebaixa nota emitida', async () => {
   try { await f.tick(); } finally { console.warn = orig; }
   assert.equal(db.notas.porId(n.id).estado, 'emitida');
   assert.ok(av.some((l) => l.includes('RangeError')));
+});
+
+const CHAVE50 = '4'.repeat(50);
+function notaCancelando(c, motivo = 'Cliente pediu estorno do pagamento') {
+  const n = c.nova();
+  c.db.notas.atualizar(n.id, { estado: 'cancelando', chave_acesso: CHAVE50, motivo_cancel: motivo, id_dps: 'DPSX' });
+  return n;
+}
+
+test('cancelando vira cancelada com evento assinado e webhook', async () => {
+  const enviados = [];
+  const c = cenario({ sefin: { enviarEvento: async (ch, xml) => { enviados.push([ch, xml]); return { tipo: 'registrado' }; } } });
+  const n = notaCancelando(c);
+  await c.fila.tick();
+  const r = c.db.notas.porId(n.id);
+  assert.equal(r.estado, 'cancelada');
+  assert.equal(r.cancelada_em, c.agora().toISOString());
+  assert.equal(enviados[0][0], CHAVE50);
+  assert.equal(r.xml_evento_cancel, enviados[0][1]);
+  assert.match(r.xml_evento_cancel, /<chNFSe>4{50}<\/chNFSe>/);
+  assert.match(r.xml_evento_cancel, /Cliente pediu estorno do pagamento/);
+  assert.deepEqual(c.chamadas.webhook, [['nota.cancelada', n.id]]);
+});
+
+test('cancelamento rejeitado guarda codigo e avisa', async () => {
+  const c = cenario({ sefin: { enviarEvento: async () => ({ tipo: 'rejeitada', codigo: 'E999', mensagem: 'fora do prazo' }) } });
+  const n = notaCancelando(c);
+  await c.fila.tick();
+  const r = c.db.notas.porId(n.id);
+  assert.equal(r.estado, 'cancelamento_rejeitado');
+  assert.equal(r.erro_codigo, 'E999');
+  assert.equal(r.erro_msg, 'fora do prazo');
+  assert.equal(r.xml_evento_cancel, null);
+  assert.deepEqual(c.chamadas.webhook, [['nota.cancelamento_rejeitado', n.id]]);
+});
+
+test('cancelamento transitorio fica cancelando com backoff', async () => {
+  const c = cenario({ sefin: { enviarEvento: async () => { throw new ErroTransitorio('x'); } } });
+  const n = notaCancelando(c);
+  await c.fila.tick();
+  const r = c.db.notas.porId(n.id);
+  assert.equal(r.estado, 'cancelando');
+  assert.equal(r.tentativas, 1);
+  assert.equal(r.proxima_tentativa_em, new Date(c.agora().getTime() + 60000).toISOString());
+  assert.equal(c.chamadas.consultarDps, 0);
+});
+
+test('cancelamento no limite de tentativas vira falhou sem recuperar como emitida', async () => {
+  const c = cenario({ sefin: { enviarEvento: async () => { throw new ErroTransitorio('x'); } } });
+  const n = notaCancelando(c);
+  c.db.notas.atualizar(n.id, { tentativas: 9 });
+  await c.fila.tick();
+  assert.equal(c.db.notas.porId(n.id).estado, 'falhou');
+  assert.equal(c.chamadas.consultarDps, 0);
 });

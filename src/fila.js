@@ -1,5 +1,6 @@
 import { montarDps as montarDpsPadrao } from './dps.js';
 import { assinar as assinarPadrao } from './assinatura.js';
+import { montarEventoCancelamento } from './evento.js';
 import { ErroTransitorio } from './sefin.js';
 
 const ATRASOS = [60, 300, 1800, 7200, 43200];
@@ -62,7 +63,7 @@ export function criarFila({
     const idade = t.getTime() - new Date(nota.criado_em).getTime();
     if (tentativas >= MAX_TENTATIVAS || idade > MAX_IDADE_MS) {
       const atualNota = db.notas.porId(nota.id);
-      if (atualNota?.id_dps) {
+      if (atualNota?.estado === 'pendente' && atualNota?.id_dps) {
         try {
           if (await recuperarSeExiste(atualNota)) return;
         } catch { /* sem resposta: segue para falhou */ }
@@ -109,10 +110,35 @@ export function criarFila({
     await avisar('nota.rejeitada', atual);
   }
 
+  async function cancelar(nota) {
+    const { xml } = montarEventoCancelamento({
+      chaveAcesso: nota.chave_acesso, cnpjAutor: config.cnpj, tpAmb: config.tpAmb,
+      verAplic: config.verAplic, motivo: nota.motivo_cancel, agora: agora(),
+    });
+    const assinado = assinar(xml, { key: cert.key, cert: cert.cert });
+    const r = await sefin.enviarEvento(nota.chave_acesso, assinado);
+    if (r.tipo === 'registrado') {
+      const atual = db.notas.atualizar(nota.id, {
+        estado: 'cancelada', cancelada_em: agora().toISOString(), xml_evento_cancel: assinado,
+        proxima_tentativa_em: null, erro_codigo: null, erro_msg: null,
+      });
+      return avisar('nota.cancelada', atual);
+    }
+    const atual = db.notas.atualizar(nota.id, {
+      estado: 'cancelamento_rejeitado', erro_codigo: r.codigo, erro_msg: r.mensagem, proxima_tentativa_em: null,
+    });
+    await avisar('nota.cancelamento_rejeitado', atual);
+  }
+
   async function processarUma(nota) {
     if (!certOk()) return;
     if (nota.estado === 'cancelando') {
-      // TODO Task 9: processar cancelamento. Nada a fazer por enquanto.
+      try {
+        await cancelar(nota);
+      } catch (e) {
+        if (e instanceof ErroTransitorio) return falhaTransitoria(nota);
+        throw e;
+      }
       return;
     }
     if (nota.estado !== 'pendente') return;
