@@ -530,3 +530,24 @@ test('estorno durante o envio com DPS rejeitada vira nao_emitir', async () => {
   assert.equal(c.db.notas.porId(n.id).estado, 'nao_emitir');
   assert.deepEqual(c.chamadas.webhook, []);
 });
+
+test('estorno durante um envio que da timeout nao vira falhou nem perde o cancelamento', async () => {
+  let soltar;
+  const segurar = new Promise((r) => { soltar = r; });
+  const { db, fila, nova } = cenario({ sefin: {
+    enviarDps: async () => { await segurar; throw new ErroTransitorio('timeout'); },
+    consultarDps: async () => ({ existe: true, chaveAcesso: CHAVE50 }),
+    enviarEvento: async () => ({ tipo: 'registrado' }),
+  } });
+  const n = nova();
+  db.notas.atualizar(n.id, { tentativas: 9 });
+  const tick1 = fila.tick();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(cancelarNota(db, db.notas.porId(n.id), 'estorno do pagamento').ok, true);
+  assert.equal(db.notas.porId(n.id).estado, 'cancelando');
+  soltar();
+  await tick1;
+  assert.equal(db.notas.porId(n.id).estado, 'cancelando');
+  await fila.tick();
+  assert.equal(db.notas.porId(n.id).estado, 'cancelada');
+});

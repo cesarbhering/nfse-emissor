@@ -82,6 +82,13 @@ export function criarFila({
   }
 
   async function falhaTransitoria(nota) {
+    // A linha pode ter mudado durante a chamada a Sefin (estorno chegou e virou cancelando):
+    // nunca escrever por cima de um estado mais novo com o retrato antigo.
+    const fresca = db.notas.porId(nota.id);
+    if (fresca && fresca.estado !== nota.estado) {
+      if (fresca.estado === 'cancelando') db.notas.atualizar(nota.id, { proxima_tentativa_em: null });
+      return;
+    }
     const tentativas = (nota.tentativas ?? 0) + 1;
     const t = agora();
     // O corte de 3 dias vale so para a emissao; o cancelamento fica so com o limite de tentativas.
