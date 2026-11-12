@@ -207,3 +207,17 @@
 - Spec §4.2 "site nem chama o emissor sem tomador" is site-side (plan 2). §4.5 e-mail and page block, §4.6 site part, §4.7 `pc-fin-json` line and 9h report, §8 texts, §9.1 Google Play filter and §9.5 non-blocking call: all plan 2 (`placa-completa`).
 - `xTribNac` in DANFSe comes from the NFS-e XML returned by Sefin (it fills it), so Task 10 needs no code table.
 - Alíquota SN (`pAliq`) is intentionally omitted; if restrita rejects with a rule requiring it, Task 12 step 4 records the code and Cesar supplies the rate (spec §9.3).
+
+### Task 13: Admin area (added 12/11 17h, spec §9.6)
+
+**Files:**
+- Create: `src/admin.js` (Basic auth hook + routes), `src/admin-html.js` (templates), `test/admin.test.js`
+- Modify: `src/app.js` (register admin when `NFSE_ADMIN_USER` and `NFSE_ADMIN_SENHA` are set), `src/config.js` (`adminUser`, `adminSenha`, optional), `src/db.js` (`notas.listar({ clienteId?, estado?, limite = 200 })`, `clientes.porNome(nome)`), `.env.example`, `README.md`
+
+**Interfaces:**
+- Consumes: `db.notas.*`, `db.clientes.*`, `criarDanfse` paths, the same transition rules as `src/rotas/notas.js` (reuse its validation/transition helpers; do not duplicate them: extract `criarNota(db, cliente, corpo)` and `cancelarNota(db, nota, motivo)` into `src/notas-servico.js` used by both the API routes and the admin).
+- Produces: `GET /admin` (HTML table, filter `?estado=`, links PDF/XML, cancel form, "Nova nota" form), `POST /admin/notas` (manual issuance; client `admin` created on first use with a random key that is never shown), `POST /admin/notas/:id/cancelar`, `GET /admin/notas/:id/pdf|xml` (any client's nota). Auth: HTTP Basic with `timingSafeEqual`; 401 with `WWW-Authenticate: Basic realm="nfse"`. Tomador document shown masked (`***.456.789-**`). No JavaScript required; plain forms; pt-BR; no em dash.
+
+- [ ] **Step 1: Tests**: 401 without credentials; table lists notas of every client with estado and masked documento; `?estado=emitida` filters; POST creates a nota for client `admin` with referencia `manual-YYYYMMDD-<n>` and estado `pendente`; invalid CPF → 422 page with the error; cancel form moves `emitida` → `cancelando`; PDF route serves the file.
+- [ ] **Step 2: FAIL. Step 3: Implement. Step 4: PASS. Commit** `feat: admin area with manual issuance`.
+- [ ] **Step 5 (ops, Task 12):** expose `nfse:3000` as `nfse.placacompleta.com.br` through coolify-proxy with a Cloudflare Access policy (OTP for Cesar's e-mail), same pattern as dashboard-tv; document in README.
