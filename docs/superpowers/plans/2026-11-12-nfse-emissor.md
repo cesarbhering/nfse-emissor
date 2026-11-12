@@ -220,4 +220,4 @@
 
 - [ ] **Step 1: Tests**: 401 without credentials; table lists notas of every client with estado and masked documento; `?estado=emitida` filters; POST creates a nota for client `admin` with referencia `manual-YYYYMMDD-<n>` and estado `pendente`; invalid CPF → 422 page with the error; cancel form moves `emitida` → `cancelando`; PDF route serves the file.
 - [ ] **Step 2: FAIL. Step 3: Implement. Step 4: PASS. Commit** `feat: admin area with manual issuance`.
-- [ ] **Step 5 (ops, Task 12):** expose `nfse:3000` as `nfse.placacompleta.com.br` through coolify-proxy with a Cloudflare Access policy (OTP for Cesar's e-mail), same pattern as dashboard-tv; document in README.
+- [ ] **Step 5 (ops, Task 12):** expose `nfse:3000` as `emissor.placacompleta.com.br` through coolify-proxy with a Cloudflare Access policy (OTP for Cesar's e-mail), same pattern as dashboard-tv; document in README.
