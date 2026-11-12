@@ -64,3 +64,23 @@ test('XSD rejeita DPS quebrada (sanidade do validador)', (t) => {
   const r = validar(montarDps(base()).xml.replace('<serie>27</serie>', ''));
   assert.notEqual(r.status, 0);
 });
+
+test('xDescServ e cortada em 2000 chars e valida no XSD', (t) => {
+  const { xml } = montarDps(base({ descricao: 'a'.repeat(2500) }));
+  const m = xml.match(/<xDescServ>(.*)<\/xDescServ>/);
+  assert.equal(m[1].length, 2000);
+  if (!xmllintDisponivel()) return t.skip('xmllint ausente');
+  const r = validar(xml);
+  assert.equal(r.status, 0, r.stderr);
+});
+
+test('entradas invalidas lancam erro dps:', () => {
+  assert.throws(() => montarDps(base({}, { cnpj: '123' })), /^Error: dps:/);
+  assert.throws(() => montarDps(base({}, { endereco: { codMun: '355' } })), /^Error: dps:/);
+  assert.throws(() => montarDps(base({ tomador_doc: '123' })), /^Error: dps:/);
+});
+
+test('dhEmi muda de dia ao converter para -03:00', () => {
+  const { xml } = montarDps({ ...base(), agora: new Date('2026-11-12T01:30:00Z') });
+  assert.match(xml, /<dhEmi>2026-11-11T22:30:00-03:00<\/dhEmi>/);
+});

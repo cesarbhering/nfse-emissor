@@ -23,7 +23,10 @@ export function montarDps({ nota, emitente, tpAmb, verAplic, agora }) {
   const numero = String(nota.numero_dps);
   const idDps = 'DPS' + codMun + '2' + cnpj + serie.padStart(5, '0') + numero.padStart(15, '0');
 
+  if (cnpj.length !== 14) throw new Error('dps: CNPJ do emitente deve ter 14 digitos');
+  if (!/^\d{7}$/.test(codMun)) throw new Error('dps: codMun deve ter 7 digitos');
   const doc = digitos(nota.tomador_doc);
+  if (doc.length !== 11 && doc.length !== 14) throw new Error('dps: documento do tomador deve ter 11 ou 14 digitos');
   const tomaDoc = doc.length === 14 ? `<CNPJ>${doc}</CNPJ>` : `<CPF>${doc}</CPF>`;
   const im = emitente.im ? `<IM>${esc(emitente.im)}</IM>` : '';
   const vServ = (nota.valor_centavos / 100).toFixed(2);
@@ -44,7 +47,7 @@ export function montarDps({ nota, emitente, tpAmb, verAplic, agora }) {
     `<toma>${tomaDoc}<xNome>${esc(String(nota.tomador_nome).slice(0, 300))}</xNome></toma>` +
     `<serv><locPrest><cLocPrestacao>${codMun}</cLocPrestacao></locPrest>` +
     `<cServ><cTribNac>${esc(nota.cTribNac ?? emitente.cTribNac ?? '170102')}</cTribNac>` +
-    `<xDescServ>${esc(nota.descricao)}</xDescServ></cServ></serv>` +
+    `<xDescServ>${esc(String(nota.descricao).slice(0, 2000))}</xDescServ></cServ></serv>` +
     `<valores><vServPrest><vServ>${vServ}</vServ></vServPrest>` +
     `<trib><tribMun><tribISSQN>1</tribISSQN><tpRetISSQN>1</tpRetISSQN></tribMun>` +
     `<totTrib><indTotTrib>0</indTotTrib></totTrib></trib></valores>` +
