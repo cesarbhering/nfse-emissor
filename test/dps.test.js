@@ -88,3 +88,9 @@ test('dhEmi muda de dia ao converter para -03:00', () => {
   const { xml } = montarDps({ ...base(), agora: new Date('2026-11-12T01:30:00Z') });
   assert.match(xml, /<dhEmi>2026-11-11T22:30:00-03:00<\/dhEmi>/);
 });
+
+test('sem nome do tomador nao monta DPS (nunca xNome "null")', () => {
+  for (const tomador_nome of [null, undefined, '', '  ']) {
+    assert.throws(() => montarDps(base({ tomador_nome })), /nome do tomador/);
+  }
+});

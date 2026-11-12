@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { abrirDb } from '../src/db.js';
 import { criarFila, atraso } from '../src/fila.js';
 import { ErroTransitorio } from '../src/sefin.js';
+import { cancelarNota } from '../src/notas-servico.js';
 
 const config = {
   cnpj: '11222333000181', im: '', cTribNac: '170102', tpAmb: 2, verAplic: 'teste/1',
@@ -172,22 +173,34 @@ test('guarda de duplicidade transitoria agenda nova tentativa', async () => {
   assert.equal(chamadas.enviar, 0);
 });
 
-test('erro inesperado marca falhou com o nome do erro e segue para a proxima', async () => {
+test('erro inesperado antes do id_dps marca falhou com o nome do erro e segue para a proxima', async () => {
   let k = 0;
-  const { db, fila, nova } = cenario({
-    sefin: {
-      enviarDps: async () => {
-        if (k++ === 0) throw new TypeError('segredo no stack');
-        return { tipo: 'emitida', chaveAcesso: 'C', idDps: 'x', xmlNfse: XML_NFSE, numeroNfse: '1' };
-      },
-    },
+  const { db, nova } = cenario();
+  const fila = criarFila({
+    db, config, cert: { ok: true, key: 'k', cert: 'c' }, agora: () => new Date(),
+    assinar: (xml) => { if (k++ === 0) throw new TypeError('segredo no stack'); return xml; },
+    sefin: { enviarDps: async () => ({ tipo: 'emitida', chaveAcesso: 'C', idDps: 'x', xmlNfse: XML_NFSE, numeroNfse: '1' }) },
   });
   const a = nova('a');
   const b = nova('b');
   await fila.tick();
   assert.equal(db.notas.porId(a.id).estado, 'falhou');
   assert.equal(db.notas.porId(a.id).erro_msg, 'TypeError');
+  assert.equal(db.notas.porId(a.id).id_dps, null);
   assert.equal(db.notas.porId(b.id).estado, 'emitida');
+});
+
+test('erro inesperado depois do id_dps fica pendente e retentavel (tentativas+1)', async () => {
+  const { db, fila, nova, agora } = cenario({
+    sefin: { enviarDps: async () => { throw new TypeError('resposta estranha'); } },
+  });
+  const n = nova();
+  await fila.tick();
+  const r = db.notas.porId(n.id);
+  assert.equal(r.estado, 'pendente');
+  assert.ok(r.id_dps);
+  assert.equal(r.tentativas, 1);
+  assert.equal(r.proxima_tentativa_em, new Date(agora().getTime() + 60000).toISOString());
 });
 
 test('nada roda com certificado invalido', async () => {
@@ -399,4 +412,121 @@ test('erro inesperado no cancelamento vira cancelamento_rejeitado', async () => 
   assert.equal(r.estado, 'cancelamento_rejeitado');
   assert.equal(r.erro_msg, 'TypeError');
   assert.deepEqual(c.chamadas.webhook, [['nota.cancelamento_rejeitado', n.id]]);
+});
+
+test('cancelando nao tem corte de 3 dias: so o limite de tentativas', async () => {
+  const c = cenario({ sefin: { enviarEvento: async () => { throw new ErroTransitorio('x'); } } });
+  const n = notaCancelando(c);
+  c.avancar(10 * 24 * 3600 * 1000);
+  await c.fila.tick();
+  const r = c.db.notas.porId(n.id);
+  assert.equal(r.estado, 'cancelando');
+  assert.equal(r.tentativas, 1);
+  assert.deepEqual(c.chamadas.webhook, []);
+});
+
+test('estorno de pendente com id_dps: DPS existe na Sefin, guarda a chave e cancela', async () => {
+  const eventos = [];
+  const c = cenario({
+    sefin: {
+      consultarDps: async () => { c.chamadas.consultarDps++; return { existe: true, chaveAcesso: CHAVE50 }; },
+      enviarEvento: async (ch) => { eventos.push(ch); return { tipo: 'registrado' }; },
+    },
+  });
+  const n = c.nova();
+  c.db.notas.atualizar(n.id, { id_dps: 'DPSX', xml_dps: '<x/>', tentativas: 2 });
+  const r0 = cancelarNota(c.db, c.db.notas.porId(n.id), 'estorno do pagamento');
+  assert.equal(r0.nota.estado, 'cancelando');
+  assert.equal(r0.nota.tentativas, 0);
+  await c.fila.tick();
+  const r = c.db.notas.porId(n.id);
+  assert.equal(r.estado, 'cancelada');
+  assert.equal(r.chave_acesso, CHAVE50);
+  assert.equal(r.numero_nfse, '42');
+  assert.equal(r.xml_nfse, XML_NFSE);
+  assert.ok(r.emitida_em);
+  assert.deepEqual(eventos, [CHAVE50]);
+  assert.equal(c.chamadas.enviar, 0);
+  assert.deepEqual(c.chamadas.webhook, [['nota.cancelada', n.id]]);
+});
+
+test('estorno de pendente com id_dps: DPS nao existe na Sefin vira nao_emitir sem evento', async () => {
+  let eventos = 0;
+  const c = cenario({ sefin: { enviarEvento: async () => { eventos++; return { tipo: 'registrado' }; } } });
+  const n = c.nova();
+  c.db.notas.atualizar(n.id, { id_dps: 'DPSX', xml_dps: '<x/>' });
+  cancelarNota(c.db, c.db.notas.porId(n.id), 'estorno');
+  await c.fila.tick();
+  const r = c.db.notas.porId(n.id);
+  assert.equal(r.estado, 'nao_emitir');
+  assert.equal(c.chamadas.consultarDps, 1);
+  assert.equal(eventos, 0);
+  assert.equal(c.chamadas.enviar, 0);
+});
+
+test('estorno durante o envio: nunca fica emitida; cancelando e depois cancelada', async () => {
+  let liberar; const trava = new Promise((r) => { liberar = r; });
+  let chegou; const enviando = new Promise((r) => { chegou = r; });
+  const eventos = [];
+  const c = cenario({
+    sefin: {
+      enviarDps: async () => { chegou(); await trava; return { tipo: 'emitida', chaveAcesso: CHAVE50, idDps: 'x', xmlNfse: XML_NFSE, numeroNfse: '42' }; },
+      enviarEvento: async (ch) => { eventos.push(ch); return { tipo: 'registrado' }; },
+    },
+  });
+  const n = c.nova();
+  const t = c.fila.tick();
+  await enviando;
+  const r0 = cancelarNota(c.db, c.db.notas.porId(n.id), 'estorno do pagamento');
+  assert.equal(r0.nota.estado, 'cancelando');
+  liberar();
+  await t;
+  let r = c.db.notas.porId(n.id);
+  assert.equal(r.estado, 'cancelando');
+  assert.equal(r.chave_acesso, CHAVE50);
+  assert.equal(r.numero_nfse, '42');
+  assert.equal(r.proxima_tentativa_em, null);
+  assert.deepEqual(c.chamadas.webhook, []);
+  await c.fila.tick();
+  r = c.db.notas.porId(n.id);
+  assert.equal(r.estado, 'cancelada');
+  assert.deepEqual(eventos, [CHAVE50]);
+  assert.deepEqual(c.chamadas.webhook, [['nota.cancelada', n.id]]);
+});
+
+test('estorno sem id_dps entre a lista do tick e o processamento: nada e enviado', async () => {
+  let liberar; const trava = new Promise((r) => { liberar = r; });
+  let k = 0;
+  const c = cenario({
+    sefin: {
+      enviarDps: async () => { c.chamadas.enviar++; if (k++ === 0) await trava; return { tipo: 'emitida', chaveAcesso: 'C', idDps: 'x', xmlNfse: XML_NFSE, numeroNfse: '1' }; },
+    },
+  });
+  const a = c.nova('a');
+  const b = c.nova('b');
+  const t = c.fila.tick();
+  await new Promise((r) => setImmediate(r));
+  const rb = cancelarNota(c.db, c.db.notas.porId(b.id), 'estorno');
+  assert.equal(rb.nota.estado, 'nao_emitir');
+  liberar();
+  await t;
+  assert.equal(c.db.notas.porId(a.id).estado, 'emitida');
+  assert.equal(c.db.notas.porId(b.id).estado, 'nao_emitir');
+  assert.equal(c.chamadas.enviar, 1);
+});
+
+test('estorno durante o envio com DPS rejeitada vira nao_emitir', async () => {
+  let liberar; const trava = new Promise((r) => { liberar = r; });
+  let chegou; const enviando = new Promise((r) => { chegou = r; });
+  const c = cenario({
+    sefin: { enviarDps: async () => { chegou(); await trava; return { tipo: 'rejeitada', codigo: 'E1', mensagem: 'x' }; } },
+  });
+  const n = c.nova();
+  const t = c.fila.tick();
+  await enviando;
+  cancelarNota(c.db, c.db.notas.porId(n.id), 'estorno');
+  liberar();
+  await t;
+  assert.equal(c.db.notas.porId(n.id).estado, 'nao_emitir');
+  assert.deepEqual(c.chamadas.webhook, []);
 });

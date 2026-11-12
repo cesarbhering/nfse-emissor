@@ -32,6 +32,8 @@ export function abrirDb(caminho, { serie = process.env.NFSE_SERIE || '27' } = {}
   const raw = new Database(caminho);
   raw.pragma('journal_mode = WAL');
   raw.pragma('foreign_keys = ON');
+  // Escrita concorrente (CLI, backup) espera em vez de lancar SQLITE_BUSY depois que a Sefin ja emitiu.
+  raw.pragma('busy_timeout = 5000');
   migrar(raw);
 
   const agora = () => new Date().toISOString();

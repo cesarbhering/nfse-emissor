@@ -60,7 +60,7 @@ export function registrarAdmin(app, { db, config }) {
     const documento = String(f.documento ?? '').trim();
     const nome = String(f.nome ?? '').trim();
     if (documento && !validarDocumento(documento)) campos.push('documento');
-    if (documento && !ehTexto(nome, 200)) campos.push('nome');
+    if (documento && !ehTexto(nome, 300)) campos.push('nome');
     const email = String(f.email ?? '').trim();
     if (email && !/^[^\s@]+@[^\s@]+$/.test(email)) campos.push('email');
 
@@ -77,7 +77,7 @@ export function registrarAdmin(app, { db, config }) {
       referencia: referencia || 'x', valor_centavos: centavos, competencia: f.competencia, descricao: f.descricao,
       tomador: documento ? { documento, nome } : undefined, email: email || undefined,
     });
-    if (!v.ok) campos.push(...v.campos.filter((c) => !campos.includes(c)).map((c) => (c === 'valor_centavos' ? 'valor' : c)));
+    if (!v.ok) campos.push(...v.campos.map((c) => ({ valor_centavos: 'valor', 'tomador.nome': 'nome' }[c] ?? c)).filter((c) => !campos.includes(c)));
     if (campos.length) {
       return pagina(reply, 422, { erro: `Dados invalidos, confira: ${[...new Set(campos)].join(', ')}`, valores });
     }

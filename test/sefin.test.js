@@ -43,6 +43,18 @@ test('enviarDps 201: decodifica NFS-e e extrai nNFSe; corpo gzip+base64', async 
   assert.equal(gunzipSync(Buffer.from(corpo.dpsXmlGZipB64, 'base64')).toString(), '<DPS>x</DPS>');
 });
 
+test('2xx com XML ilegivel (base64/gzip quebrado): ErroTransitorio, nunca erro generico', async () => {
+  pool.intercept({ path: `${PATH}/nfse`, method: 'POST' })
+    .reply(201, JSON.stringify({ ...fxJson('emitida.json'), nfseXmlGZipB64: 'nao-e-gzip' }), JSON_H);
+  await assert.rejects(sefin.enviarDps('<DPS/>'), ErroTransitorio);
+  pool.intercept({ path: `${PATH}/nfse/${CHAVE}/eventos`, method: 'POST' })
+    .reply(201, JSON.stringify({ eventoXmlGZipB64: Buffer.from('lixo').toString('base64') }), JSON_H);
+  await assert.rejects(sefin.enviarEvento(CHAVE, '<evt/>'), ErroTransitorio);
+  pool.intercept({ path: `${PATH}/nfse/${CHAVE}`, method: 'GET' })
+    .reply(200, JSON.stringify({ nfseXmlGZipB64: 'AAAA' }), JSON_H);
+  await assert.rejects(sefin.consultarNfse(CHAVE), ErroTransitorio);
+});
+
 test('enviarDps 400 com erros: rejeitada', async () => {
   pool.intercept({ path: `${PATH}/nfse`, method: 'POST' }).reply(400, fx('rejeitada.json'), JSON_H);
   assert.deepEqual(await sefin.enviarDps('<DPS/>'), {

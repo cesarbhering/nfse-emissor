@@ -126,6 +126,37 @@ test('cancelar antes de emitir vira nao_emitir; 409 se repetir', async () => {
   assert.equal(r.statusCode, 409);
 });
 
+test('cancelar pendente/falhou com id_dps vira cancelando (a fila consulta a Sefin)', async () => {
+  const { app, db } = montar();
+  for (const [ref, estado] of [['p1', 'pendente'], ['p2', 'falhou'], ['p3', 'rejeitada']]) {
+    const { id } = (await criar(app, corpo({ referencia: ref }))).json();
+    db.notas.atualizar(id, { estado, id_dps: `DPS-${ref}`, tentativas: 5, proxima_tentativa_em: '2030-01-01T00:00:00.000Z' });
+    const r = await app.inject({ method: 'POST', url: `/v1/notas/${id}/cancelar`, headers: H(), payload: { motivo: 'estorno' } });
+    assert.equal(r.statusCode, 202);
+    assert.equal(r.json().estado, 'cancelando');
+    const n = db.notas.porId(id);
+    assert.equal(n.estado, 'cancelando', estado);
+    assert.equal(n.motivo_cancel, 'estorno');
+    assert.equal(n.tentativas, 0);
+    assert.equal(n.proxima_tentativa_em, null);
+  }
+});
+
+test('POST /v1/notas: documento valido exige nome 1..300; documento invalido nao exige', async () => {
+  const { app, db } = montar();
+  for (const [i, nome] of [undefined, null, '', '   ', 'x'.repeat(301), 42].entries()) {
+    const r = await criar(app, corpo({ referencia: `n${i}`, tomador: { documento: '123.456.789-09', nome } }));
+    assert.equal(r.statusCode, 422, String(nome));
+    assert.deepEqual(r.json().campos, ['tomador.nome']);
+  }
+  let r = await criar(app, corpo({ referencia: 'ok', tomador: { documento: '123.456.789-09', nome: ' ' + 'x'.repeat(300) + ' ' } }));
+  assert.equal(r.statusCode, 202);
+  assert.equal(db.notas.porId(r.json().id).tomador_nome, 'x'.repeat(300));
+  r = await criar(app, corpo({ referencia: 'inv', tomador: { documento: '123.456.789-00' } }));
+  assert.equal(r.statusCode, 202);
+  assert.equal(r.json().estado, 'sem_tomador');
+});
+
 test('cancelar emitida vira cancelando; cancelada 409; motivo obrigatorio', async () => {
   const { app, db } = montar();
   const { id } = (await criar(app)).json();

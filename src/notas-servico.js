@@ -11,6 +11,11 @@ export function validarCorpoNota(corpo) {
   if (!ehData(b.competencia)) campos.push('competencia');
   if (!ehTexto(b.descricao, 2000)) campos.push('descricao');
   if (b.tomador != null && (typeof b.tomador !== 'object' || Array.isArray(b.tomador))) campos.push('tomador');
+  else if (b.tomador?.documento != null && b.tomador.documento !== '' && validarDocumento(b.tomador.documento)
+    && !ehTexto(typeof b.tomador.nome === 'string' ? b.tomador.nome.trim() : b.tomador.nome, 300)) {
+    // Documento valido vai para a DPS: o nome (xNome) e obrigatorio la.
+    campos.push('tomador.nome');
+  }
   if (b.email != null && typeof b.email !== 'string') campos.push('email');
   if (b.metadados != null && (typeof b.metadados !== 'object' || Array.isArray(b.metadados))) campos.push('metadados');
   if (campos.length) return { ok: false, campos };
@@ -27,7 +32,7 @@ export function criarNota(db, clienteId, b) {
     competencia: b.competencia,
     descricao: b.descricao,
     tomadorDoc: doc?.digitos ?? null,
-    tomadorNome: doc ? (b.tomador.nome ?? null) : null,
+    tomadorNome: doc ? b.tomador.nome.trim() : null,
     email: b.email ?? null,
     metadados: b.metadados ?? null,
   });
@@ -41,7 +46,9 @@ export function cancelarNota(db, nota, motivo) {
   if (nota.estado === 'cancelada' || nota.estado === 'nao_emitir' || nota.estado === 'cancelando') {
     return { ok: false, status: 409 };
   }
-  const estado = nota.estado === 'emitida' || nota.estado === 'cancelamento_rejeitado' ? 'cancelando' : 'nao_emitir';
+  // Com id_dps a DPS pode ter virado nota na Sefin: so a fila (consultando a Sefin) decide entre cancelar e nao_emitir.
+  const precisaSefin = nota.estado === 'emitida' || nota.estado === 'cancelamento_rejeitado' || Boolean(nota.id_dps);
+  const estado = precisaSefin ? 'cancelando' : 'nao_emitir';
   const atualizada = db.notas.atualizar(nota.id, {
     estado, motivo_cancel: motivo,
     ...(estado === 'cancelando' ? { tentativas: 0, proxima_tentativa_em: null } : {}),

@@ -14,6 +14,15 @@ export class ErroTransitorio extends Error {
 const gzipB64 = (s) => gzipSync(Buffer.from(s, 'utf8')).toString('base64');
 const gunzipB64 = (s) => gunzipSync(Buffer.from(s, 'base64')).toString('utf8');
 
+// Corpo 2xx ilegivel: a Sefin pode ter emitido; tratar como transitorio (a fila consulta antes de reenviar).
+function decodificar(s, quem) {
+  try {
+    return gunzipB64(s);
+  } catch (e) {
+    throw new ErroTransitorio(`sefin: ${quem} com XML ilegivel (${e.code ?? e.name})`, e);
+  }
+}
+
 export function criarSefin({ baseUrl, cert, dispatcher }) {
   const disp = dispatcher ?? new Agent({ connect: { key: cert.key, cert: cert.cert } });
   const base = baseUrl.replace(/\/+$/, '');
@@ -64,11 +73,11 @@ export function criarSefin({ baseUrl, cert, dispatcher }) {
     if (status === 201 || status === 200) {
       if (tipo === 'registrado') {
         // Evento: a Sefin devolve o evento registrado (eventoXmlGZipB64), nao a NFS-e.
-        const xmlEvento = json?.eventoXmlGZipB64 ? gunzipB64(json.eventoXmlGZipB64) : null;
+        const xmlEvento = json?.eventoXmlGZipB64 ? decodificar(json.eventoXmlGZipB64, 'POST evento') : null;
         return { tipo, chaveAcesso: json?.chaveAcesso ?? null, xmlEvento };
       }
       if (!json?.nfseXmlGZipB64) throw transitorio(status, 'POST (corpo sem nfse)');
-      const xmlNfse = gunzipB64(json.nfseXmlGZipB64);
+      const xmlNfse = decodificar(json.nfseXmlGZipB64, 'POST nfse');
       const m = /<nNFSe>\s*(\d+)\s*<\/nNFSe>/.exec(xmlNfse);
       return {
         tipo,
@@ -97,7 +106,7 @@ export function criarSefin({ baseUrl, cert, dispatcher }) {
     },
     async consultarNfse(chave) {
       const { status, json } = await chamar('GET', `/nfse/${encodeURIComponent(chave)}`);
-      if (status === 200 && json?.nfseXmlGZipB64) return { xmlNfse: gunzipB64(json.nfseXmlGZipB64) };
+      if (status === 200 && json?.nfseXmlGZipB64) return { xmlNfse: decodificar(json.nfseXmlGZipB64, 'GET /nfse') };
       throw transitorio(status, 'GET /nfse');
     },
   };

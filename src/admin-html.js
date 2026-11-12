@@ -40,7 +40,7 @@ function linha(n) {
     n.danfse_path ? `<a href="/admin/notas/${esc(n.id)}/pdf">PDF</a>` : '',
     arquivos && n.xml_nfse ? `<a href="/admin/notas/${esc(n.id)}/xml">XML</a>` : '',
   ].filter(Boolean).join(' ');
-  const cancelar = n.estado === 'emitida'
+  const cancelar = n.estado === 'emitida' || n.estado === 'cancelamento_rejeitado'
     ? `<form method="post" action="/admin/notas/${esc(n.id)}/cancelar"><input name="motivo" placeholder="motivo" maxlength="255" required> <button>Cancelar</button></form>`
     : '';
   const erro = [n.erro_codigo, n.erro_msg].filter(Boolean).join(': ');

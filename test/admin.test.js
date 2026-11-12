@@ -81,13 +81,27 @@ test('escapa HTML em valores', async () => {
   assert.ok(r.body.includes('&lt;script&gt;'));
 });
 
-test('links PDF e XML so quando disponiveis; formulario de cancelar so em emitida', async () => {
-  const { app, emitida, pendente } = montar();
-  const r = await app.inject({ method: 'GET', url: '/admin', headers: AUTH });
+test('links PDF e XML so quando disponiveis; formulario de cancelar em emitida e cancelamento_rejeitado', async () => {
+  const { app, db, emitida, pendente } = montar();
+  let r = await app.inject({ method: 'GET', url: '/admin', headers: AUTH });
   assert.ok(r.body.includes(`/admin/notas/${emitida.id}/xml`));
   assert.ok(r.body.includes(`/admin/notas/${emitida.id}/cancelar`));
   assert.ok(!r.body.includes(`/admin/notas/${pendente.id}/xml`));
   assert.ok(!r.body.includes(`/admin/notas/${pendente.id}/cancelar`));
+  db.notas.atualizar(emitida.id, { estado: 'cancelamento_rejeitado' });
+  r = await app.inject({ method: 'GET', url: '/admin', headers: AUTH });
+  assert.ok(r.body.includes(`/admin/notas/${emitida.id}/cancelar`));
+});
+
+test('POST /admin/notas com documento valido e sem nome: 422 nome, nada criado', async () => {
+  const { app, db } = montar();
+  const r = await app.inject({
+    method: 'POST', url: '/admin/notas', headers: FORM,
+    payload: form({ valor: '39,90', competencia: '2026-11-12', descricao: 'C', documento: '123.456.789-09', nome: '  ' }),
+  });
+  assert.equal(r.statusCode, 422);
+  assert.match(r.body, /confira: nome</);
+  assert.equal(db.clientes.porNome('admin'), undefined);
 });
 
 test('POST /admin/notas cria nota do cliente admin, referencia manual-AAAAMMDD-n, 303', async () => {

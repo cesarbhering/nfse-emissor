@@ -29,9 +29,14 @@ export function criarFila({
     }
   }
 
-  async function finalizarEmitida(nota, { chaveAcesso, xmlNfse, numeroNfse }) {
+  const numeroDe = (xmlNfse) => {
+    const m = /<nNFSe>\s*(\d+)\s*<\/nNFSe>/.exec(xmlNfse ?? '');
+    return m ? m[1] : null;
+  };
+
+  // Grava os dados da NFS-e emitida (e o DANFSE) sem mexer no estado.
+  async function persistirEmitida(nota, { chaveAcesso, xmlNfse, numeroNfse }, extra = {}) {
     let atual = db.notas.atualizar(nota.id, {
-      estado: 'emitida',
       chave_acesso: chaveAcesso ?? nota.chave_acesso ?? null,
       numero_nfse: numeroNfse ?? null,
       xml_nfse: xmlNfse,
@@ -39,6 +44,7 @@ export function criarFila({
       proxima_tentativa_em: null,
       erro_codigo: null,
       erro_msg: null,
+      ...extra,
     });
     try {
       const caminho = await gerarDanfse(atual, xmlNfse);
@@ -47,6 +53,17 @@ export function criarFila({
       // DANFSE e secundario: a nota ja esta emitida; nao reverter.
       console.warn(`[fila] danfse falhou nota=${nota.id}: ${e?.name}`);
     }
+    return atual;
+  }
+
+  async function finalizarEmitida(nota, dados) {
+    // O estorno pode ter chegado enquanto a Sefin emitia: a nota existe e precisa ser cancelada.
+    const lida = db.notas.porId(nota.id);
+    if (lida?.estado === 'nao_emitir' || lida?.estado === 'cancelando') {
+      await persistirEmitida(nota, dados, { estado: 'cancelando', tentativas: 0 });
+      return;
+    }
+    const atual = await persistirEmitida(nota, dados, { estado: 'emitida' });
     await avisar('nota.emitida', atual);
   }
 
@@ -67,7 +84,8 @@ export function criarFila({
   async function falhaTransitoria(nota) {
     const tentativas = (nota.tentativas ?? 0) + 1;
     const t = agora();
-    const idade = t.getTime() - new Date(nota.criado_em).getTime();
+    // O corte de 3 dias vale so para a emissao; o cancelamento fica so com o limite de tentativas.
+    const idade = nota.estado === 'cancelando' ? 0 : t.getTime() - new Date(nota.criado_em).getTime();
     if (tentativas >= MAX_TENTATIVAS || idade > MAX_IDADE_MS) {
       const atualNota = db.notas.porId(nota.id);
       if (atualNota?.estado === 'pendente' && atualNota?.id_dps) {
@@ -88,8 +106,7 @@ export function criarFila({
     const g = await sefin.consultarDps(nota.id_dps);
     if (!g.existe) return false;
     const { xmlNfse } = await sefin.consultarNfse(g.chaveAcesso);
-    const m = /<nNFSe>\s*(\d+)\s*<\/nNFSe>/.exec(xmlNfse);
-    await finalizarEmitida(nota, { chaveAcesso: g.chaveAcesso, xmlNfse, numeroNfse: m ? m[1] : null });
+    await finalizarEmitida(nota, { chaveAcesso: g.chaveAcesso, xmlNfse, numeroNfse: numeroDe(xmlNfse) });
     return true;
   }
 
@@ -111,6 +128,14 @@ export function criarFila({
 
     const r = await sefin.enviarDps(assinado);
     if (r.tipo === 'emitida') return finalizarEmitida(nota, r);
+    const lida = db.notas.porId(nota.id);
+    if (lida?.estado === 'nao_emitir' || lida?.estado === 'cancelando') {
+      // Estorno chegou durante o envio e a Sefin rejeitou a DPS: nada foi emitido.
+      db.notas.atualizar(nota.id, {
+        estado: 'nao_emitir', erro_codigo: r.codigo, erro_msg: r.mensagem, proxima_tentativa_em: null,
+      });
+      return;
+    }
     const atual = db.notas.atualizar(nota.id, {
       estado: 'rejeitada', erro_codigo: r.codigo, erro_msg: r.mensagem, proxima_tentativa_em: null,
     });
@@ -118,6 +143,19 @@ export function criarFila({
   }
 
   async function cancelar(nota) {
+    if (!nota.chave_acesso) {
+      // Sem chave nao da para cancelar; mas se a DPS foi enviada, so a Sefin sabe se virou nota.
+      const g = nota.id_dps ? await sefin.consultarDps(nota.id_dps) : { existe: false };
+      if (!g.existe) {
+        db.notas.atualizar(nota.id, {
+          estado: 'nao_emitir', proxima_tentativa_em: null, erro_codigo: null,
+          erro_msg: nota.id_dps ? 'DPS nao encontrada na Sefin' : null,
+        });
+        return;
+      }
+      const { xmlNfse } = await sefin.consultarNfse(g.chaveAcesso);
+      nota = await persistirEmitida(nota, { chaveAcesso: g.chaveAcesso, xmlNfse, numeroNfse: numeroDe(xmlNfse) });
+    }
     const { xml } = montarEventoCancelamento({
       chaveAcesso: nota.chave_acesso, cnpjAutor: config.cnpj, tpAmb: config.tpAmb,
       verAplic: config.verAplic, motivo: nota.motivo_cancel, agora: agora(),
@@ -140,6 +178,8 @@ export function criarFila({
 
   async function processarUma(nota) {
     if (!certOk()) return;
+    // A lista do tick pode estar velha: um estorno pode ter mudado o estado no meio.
+    nota = db.notas.porId(nota.id) ?? nota;
     if (nota.estado === 'cancelando') {
       try {
         await cancelar(nota);
@@ -166,7 +206,12 @@ export function criarFila({
         try {
           await processarUma(nota);
         } catch (e) {
-          try { await falhar(nota, e?.name || 'Error'); } catch { /* segue para a proxima */ }
+          try {
+            const atual = db.notas.porId(nota.id) ?? nota;
+            // Com id_dps a Sefin pode ter emitido: erro inesperado continua retentavel (consulta antes de reenviar).
+            if (atual.estado === 'pendente' && atual.id_dps) await falhaTransitoria(atual);
+            else await falhar(atual, e?.name || 'Error');
+          } catch { /* segue para a proxima */ }
         }
       }
     })().finally(() => { emTick = null; });
