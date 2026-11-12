@@ -79,23 +79,25 @@ test('cliente sem webhook: marcado entregue e fetch nunca chamado', async () => 
   assert.ok(envios(db)[0].entregue_em);
 });
 
-test('desiste apos 4 falhas nos atrasos 1, 5, 30, 120 min', async () => {
+test('desiste apos 5 falhas nos atrasos 1, 5, 30, 120 min', async () => {
   const { db, nota, chamadas, wh, avancar } = montar({ respostas: [new Error('x'), 503] });
   await wh.enfileirar('nota.emitida', db.notas.porId(nota.id));
   const agendado = [];
-  for (const min of [0, 1, 5, 30]) {
+  for (const min of [0, 1, 5, 30, 120]) {
     avancar(min);
     await wh.tick();
     agendado.push(envios(db)[0].proxima_em);
   }
-  assert.equal(chamadas.length, 4);
+  assert.equal(chamadas.length, 5);
   const e = envios(db)[0];
-  assert.equal(e.tentativas, 4);
+  assert.equal(e.tentativas, 5);
   assert.equal(e.entregue_em, null);
   assert.equal(e.proxima_em, null);
   assert.equal(e.ultimo_status, 503);
+  // 4a falha agenda 120 min depois da 4a tentativa (10:36 + 120 min)
+  assert.equal(agendado[3], '2026-11-12T12:36:00.000Z');
+  assert.equal(agendado[4], null);
   avancar(1000);
   await wh.tick();
-  assert.equal(chamadas.length, 4);
-  assert.ok(agendado[0] && agendado[1] && agendado[2] && !agendado[3]);
+  assert.equal(chamadas.length, 5);
 });

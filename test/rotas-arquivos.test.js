@@ -38,7 +38,7 @@ test('PDF 404: sem danfse_path, arquivo ausente, nota de outro cliente', async (
   const url = `/v1/notas/${nota.id}/pdf`;
   let r = await app.inject({ method: 'GET', url, headers: H() });
   assert.equal(r.statusCode, 404);
-  assert.deepEqual(r.json(), { erro: 'nao_encontrado' });
+  assert.deepEqual(r.json(), { erro: 'nao_encontrada' });
   db.notas.atualizar(nota.id, { danfse_path: '/nao/existe.pdf' });
   r = await app.inject({ method: 'GET', url, headers: H() });
   assert.equal(r.statusCode, 404);

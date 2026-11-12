@@ -5,7 +5,7 @@ export function registrarRotasArquivos(app, { db }) {
     const n = db.notas.porId(req.params.id);
     return n && n.cliente_id === req.cliente.id ? n : null;
   };
-  const naoEncontrado = (reply) => reply.code(404).send({ erro: 'nao_encontrado' });
+  const naoEncontrado = (reply) => reply.code(404).send({ erro: 'nao_encontrada' });
 
   app.get('/v1/notas/:id/pdf', async (req, reply) => {
     const n = doCliente(req);

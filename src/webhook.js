@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto';
 
 const ATRASOS_MIN = [1, 5, 30, 120];
-const MAX_FALHAS = 4;
+const MAX_FALHAS = ATRASOS_MIN.length + 1;
 const TIMEOUT_MS = 10000;
 
 export function criarWebhook({ db, fetch = globalThis.fetch, agora = () => new Date() }) {
@@ -51,6 +51,7 @@ export function criarWebhook({ db, fetch = globalThis.fetch, agora = () => new D
         db.webhooks.atualizar(envio.id, { entregue_em: agora().toISOString(), proxima_em: null, ultimo_status: status });
         return;
       }
+      try { await r.body?.cancel?.(); } catch { /* ignora */ }
     } catch (e) {
       status = e?.name || 'Error';
     }
