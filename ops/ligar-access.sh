@@ -8,7 +8,7 @@ set -euo pipefail
 HOST="${HOST:-emissor.placacompleta.com.br}"
 APPNAME="${APPNAME:-Emissor NFS-e}"
 SERVICE="${SERVICE:-http://localhost:8405}"
-EMAILS="${EMAILS:-cesar.bhering@placacompleta.com.br cesarcbhering@gmail.com teamlead@placacompleta.com.br}"
+EMAILS="${EMAILS:-}"                           # space-separated allow list for the Access policy; no default
 ZONE="${CF_ZONE_ID:-}"
 TUN="${CF_TUNNEL_ID:-}"
 need(){ [ -n "$2" ] || { echo "ERRO: $1 nao definido (ponha em /root/.cloudflare-acc-level.env ou /root/.cloudflare-access.env)" >&2; exit 1; }; }
@@ -18,6 +18,7 @@ ax(){ curl -s -H "Authorization: Bearer $CF_ACCESS_TOKEN" -H 'Content-Type: appl
 
 case "${1:-}" in
 access)
+  [ -n "$EMAILS" ] || { echo "ERRO: EMAILS nao definido (ex.: EMAILS='a@x.com b@y.com' $0 access)" >&2; exit 1; }
   IDP=$(ax "$A/identity_providers" | python3 -c 'import sys,json;r=[i["id"] for i in json.load(sys.stdin)["result"] if i["type"]=="onetimepin"];print(r[0] if r else "")')
   if [ -z "$IDP" ]; then
     IDP=$(ax -X POST "$A/identity_providers" -d '{"name":"Codigo por e-mail","type":"onetimepin","config":{}}' | python3 -c 'import sys,json;d=json.load(sys.stdin);print(d["result"]["id"]) if d["success"] else sys.exit(str(d["errors"]))')

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync, spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync, chmodSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { construirApp } from '../src/app.js';
@@ -32,9 +32,11 @@ test('systemd units and installer carry no secrets and cover both timers', () =>
   assert.doesNotMatch(inst, /\.pfx\s+\S*certs|cp .*cert-novo/);
 });
 
-function rodar(args) {
+function rodar(args, env = {}) {
   return new Promise((resolve) => {
-    const p = spawn('python3', [join(OPS, 'pc-nfse-check'), ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const base = { ...process.env };
+    delete base.NFSE_CHECK_TO;
+    const p = spawn('python3', [join(OPS, 'pc-nfse-check'), ...args], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...base, ...env } });
     let out = '';
     let err = '';
     p.stdout.on('data', (d) => { out += d; });
@@ -58,6 +60,16 @@ test('pc-nfse-check --dry-run summarises seeded rows without tomador data', asyn
   }
   const st = db.notas.criar({ ...base, referencia: 'ref-st' });
   db.notas.atualizar(st.id, { estado: 'sem_tomador' });
+  const seteH = new Date(Date.now() - 7 * 3600e3).toISOString();
+  const cv = db.notas.criar({ ...base, referencia: 'ref-cancel-velho', tomadorDoc: '12345678909', tomadorNome: 'Fulano Segredo' });
+  db.notas.atualizar(cv.id, { estado: 'cancelando' });
+  db.raw.prepare('UPDATE notas SET atualizado_em = ? WHERE id = ?').run(seteH, cv.id);
+  const cn = db.notas.criar({ ...base, referencia: 'ref-cancel-novo', tomadorDoc: '12345678909', tomadorNome: 'Fulano Segredo' });
+  db.notas.atualizar(cn.id, { estado: 'cancelando' });
+  const ne = db.notas.criar({ ...base, referencia: 'ref-ne-dps', tomadorDoc: '12345678909', tomadorNome: 'Fulano Segredo' });
+  db.notas.atualizar(ne.id, { estado: 'nao_emitir', id_dps: 'DPS1' });
+  const ns = db.notas.criar({ ...base, referencia: 'ref-ne-sem' });
+  db.notas.atualizar(ns.id, { estado: 'nao_emitir' });
   db.raw.pragma('wal_checkpoint(TRUNCATE)');
 
   const cert = { estado: () => ({ ok: true, dias_para_vencer: 30, cnpj_confere: true }) };
@@ -65,9 +77,13 @@ test('pc-nfse-check --dry-run summarises seeded rows without tomador data', asyn
   await app.listen({ host: '127.0.0.1', port: 0 });
   const url = `http://127.0.0.1:${app.server.address().port}/v1/saude`;
   try {
-    const r = await rodar(['--dry-run', '--url', url, '--db', dbPath, '--state', join(dir, 'estado.json')]);
+    const args = ['--dry-run', '--url', url, '--db', dbPath, '--state', join(dir, 'estado.json')];
+    const r = await rodar(args);
     assert.equal(r.code, 0, r.err);
-    assert.match(r.out, /Assunto: NFS-e: 7 item\(ns\) para olhar/);
+    assert.match(r.out, /Assunto: NFS-e: 9 item\(ns\) para olhar/);
+    assert.match(r.out, /cancelando ha mais de 6 h: 1 -> \S+ \(ref-cancel-velho\)/);
+    assert.doesNotMatch(r.out, /ref-cancel-novo|ref-ne-sem/);
+    assert.match(r.out, /nao_emitir com DPS enviada \(conferir na Sefin\): 1 -> \S+ \(ref-ne-dps\)/);
     assert.match(r.out, /Certificado vence em 30 dia/);
     assert.match(r.out, /pendente ha mais de 6 h: 1 -> \S+ \(ref-velha\)/);
     assert.doesNotMatch(r.out, /ref-nova/);
@@ -76,6 +92,8 @@ test('pc-nfse-check --dry-run summarises seeded rows without tomador data', asyn
     }
     assert.doesNotMatch(r.out, /Segredo|12345678909/);
     assert.ok(nova.id);
+    const r2 = await rodar(args);
+    assert.match(r2.out, /nada novo/);
   } finally {
     await app.close();
   }
@@ -109,4 +127,44 @@ test('pc-nfse-check does not re-send a persistent condition until it changes or 
   writeFileSync(state, JSON.stringify(est));
   const r3 = await rodar(args);
   assert.match(r3.out, /API fora do ar/);
+});
+
+test('pc-nfse-check without NFSE_CHECK_TO exits 0, logs and sends nothing', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'nfse-check-'));
+  const dbPath = join(dir, 'nfse.db');
+  abrirDb(dbPath);
+  const marca = join(dir, 'mail-chamado');
+  writeFileSync(join(dir, 'pc-mail'), `#!/bin/sh\necho "$@" > ${marca}\n`);
+  chmodSync(join(dir, 'pc-mail'), 0o755);
+  const args = ['--url', 'http://127.0.0.1:1/v1/saude', '--db', dbPath, '--state', join(dir, 'e.json'), '--env-file', join(dir, 'nao-existe.env')];
+  const r = await rodar(args, { PATH: `${dir}:${process.env.PATH}` });
+  assert.equal(r.code, 0);
+  assert.match(r.out, /NFSE_CHECK_TO nao definido/);
+  assert.equal(existsSync(marca), false);
+});
+
+test('pc-nfse-check reads NFSE_CHECK_TO from the env file and mails it', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'nfse-check-'));
+  const dbPath = join(dir, 'nfse.db');
+  abrirDb(dbPath);
+  const marca = join(dir, 'mail-chamado');
+  writeFileSync(join(dir, 'pc-mail'), `#!/bin/sh\necho "$@" > ${marca}\n`);
+  chmodSync(join(dir, 'pc-mail'), 0o755);
+  const envFile = join(dir, 'check.env');
+  writeFileSync(envFile, '# comentario\nNFSE_CHECK_TO="ops@example.com"\n');
+  const args = ['--url', 'http://127.0.0.1:1/v1/saude', '--db', dbPath, '--state', join(dir, 'e.json'), '--env-file', envFile];
+  const r = await rodar(args, { PATH: `${dir}:${process.env.PATH}` });
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /e-mail enviado/);
+  assert.match(readFileSync(marca, 'utf8'), /--to ops@example\.com --subject NFS-e: 1 item/);
+});
+
+test('ops scripts carry no hard-coded e-mail destinations', () => {
+  const check = readFileSync(join(OPS, 'pc-nfse-check'), 'utf8');
+  assert.doesNotMatch(check, /[\w.]+@[\w-]+\.[\w.]+/);
+  const access = readFileSync(join(OPS, 'ligar-access.sh'), 'utf8');
+  assert.match(access, /EMAILS="\$\{EMAILS:-\}"/);
+  assert.doesNotMatch(access, /@placacompleta|@gmail/);
+  const inst = readFileSync(join(OPS, 'instalar.sh'), 'utf8');
+  assert.match(inst, /if \[\[ ! -e \/etc\/pc-nfse-check\.env \]\]/);
 });

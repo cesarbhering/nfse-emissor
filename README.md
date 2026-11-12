@@ -30,7 +30,9 @@ Requirements: Docker with Compose, an external docker network named `coolify` (c
 2. Fill `/opt/nfse-emissor/.env` by hand (real company data, `NFSE_CERT_SENHA`, admin user and password).
    Start with `NFSE_AMBIENTE=restrita`.
 3. Copy the certificate to `/opt/nfse-emissor/certs/certificado.pfx` (`chmod 600`). The volume is mounted
-   read-only; the entrypoint converts it to PEM in `/run/nfse` inside the container.
+   read-only; the entrypoint converts it to PEM in `/run/nfse` inside the container. `/run/nfse` is a
+   tmpfs (`mode=0700,size=1m` in `docker-compose.yml`), so the private key exists only in memory and
+   disappears when the container stops.
 4. Start:
 
        docker compose build && docker compose up -d
@@ -53,6 +55,8 @@ reachable as `http://nfse:3000` on the `coolify` network. There is no public por
 | `NFSE_LOGRADOURO`, `NFSE_NUMERO`, `NFSE_BAIRRO`, `NFSE_CEP`, `NFSE_COD_MUN`, `NFSE_UF` | Emitter address (IBGE 7 digits) |
 | `NFSE_SERIE` | DPS series, default `27` |
 | `NFSE_CTRIB_NAC` | National service code, default `170102` |
+| `NFSE_PTOT_TRIB_SN` | Approximate Simples tax percentage sent as `pTotTribSN` (informational, Lei 12.741), default `6.00`; confirm with the accountant |
+| `NFSE_LEIAUTE` | `nt009` (sends `finNFSe`) or `antigo`; unset follows the ambiente (`restrita` = `nt009`, `producao` = `antigo`) |
 | `NFSE_AMBIENTE` | `restrita` (tpAmb 2) or `producao` (tpAmb 1) |
 | `NFSE_CERT_PFX`, `NFSE_CERT_SENHA` | PFX path inside the container and its password |
 | `NFSE_DB_PATH`, `NFSE_DANFSE_DIR` | SQLite file and PDF directory (under the `/data` volume) |
@@ -76,7 +80,10 @@ public without a login):
 It reads host credentials from `/root/.cloudflare-acc-level.env` and `/root/.cloudflare-access.env`
 (outside the repo). Besides the tokens, those files must define `CF_ZONE_ID` (DNS zone of
 placacompleta.com.br) and `CF_TUNNEL_ID` (the tunnel UUID); the `dns` step fails with a clear message if unset.
-Hostname, app name, service and e-mail list are variables at the top of the script.
+Hostname, app name and service are variables at the top of the script. The Access allow list has no
+default: pass it as `EMAILS` (space-separated) to the `access` step, which fails if it is unset:
+
+    EMAILS='person@example.com other@example.com' ./ops/ligar-access.sh access
 It restarts cloudflared; never send it SIGHUP.
 
 ## API
@@ -103,18 +110,24 @@ retried after 1 min, 5 min, 30 min and 2 h.
 |-------|---------|------|
 | `aguardando_tomador` | Created without a tomador | `pendente` via `/tomador`; cancel gives `nao_emitir` |
 | `sem_tomador` | Tomador document invalid | `pendente` via `/tomador` |
-| `pendente` | Queued for Sefin | `emitida`, `rejeitada`, `falhou` |
+| `pendente` | Queued for Sefin | `emitida`, `rejeitada`, `falhou`; cancel gives `nao_emitir` if the DPS was never sent, else `cancelando` |
 | `emitida` | Issued; XML and PDF stored | `cancelando` |
 | `rejeitada` | Sefin business rule refused (code kept); not retried | final |
 | `falhou` | Gave up after network/5xx retries | final, alert |
-| `cancelando` | Cancel event queued | `cancelada`, `cancelamento_rejeitado` |
+| `cancelando` | Cancel queued. Without a chave the queue first asks Sefin (`GET /dps/{id}`) whether the DPS became a nota | `cancelada`, `cancelamento_rejeitado`, `nao_emitir` (DPS not found) |
 | `cancelada` | Cancelled at Sefin | final |
 | `cancelamento_rejeitado` | Sefin refused the event (for example deadline passed) | manual fiscal request; may retry cancel |
 | `nao_emitir` | Cancelled before being issued | final |
 
-Retry schedule for network errors, 5xx and timeouts: 1 min, 5 min, 30 min, 2 h, 12 h, then every 12 h,
-at most 10 attempts within 3 days, then `falhou`. Before every resend the service asks Sefin
-`GET /dps/{id}` to avoid duplicates when only the response was lost.
+Once a DPS was sent (the nota has an internal DPS id) no state change skips Sefin: a cancel of a
+`pendente`, `falhou` or `rejeitada` nota with a DPS id goes through `cancelando`, and an issuance that
+finishes after a cancel arrived stores the nota and goes to `cancelando` (no `nota.emitida` webhook).
+
+Retry schedule for network errors, 5xx, timeouts, unreadable 2xx bodies and unexpected errors after the
+DPS was sent: 1 min, 5 min, 30 min, 2 h, 12 h, then every 12 h, at most 10 attempts within 3 days, then
+`falhou` (a cancellation has no 3-day cutoff, only the 10 attempts, then `cancelamento_rejeitado`, from
+which `/admin` can retry). Before every resend the service asks Sefin `GET /dps/{id}` to avoid duplicates
+when only the response was lost.
 
 ## Series 27
 
@@ -126,18 +139,24 @@ before the first emission of a new series.
 
 The DPS does not send the NBS code (`cNBS`). In the national layout it is optional for this service
 code (17.01.02), so Sefin accepts the DPS without it. Choosing the closest NBS item is a fiscal
-decision, so it will be added later together with the accountant. The service also leaves out the
-approximate-tax group and the Simples `pAliq`; if Sefin ever demands it, the code appears in
-`docs/producao-restrita.md` and the rate is supplied then.
+decision, so it will be added later together with the accountant. The approximate-tax group is sent
+as `pTotTribSN` (`NFSE_PTOT_TRIB_SN`, default 6.00; Sefin E0712 forbids `indTotTrib` for ME/EPP); the
+Simples `pAliq` is left out.
 
 ## Monitoring
 
 `pc-nfse-check` runs every 30 minutes (systemd timer). It reads `/v1/saude` and the database
 (read-only) and sends at most one e-mail per hour through `pc-mail`, listing counts and note ids and
-references (never CPF or names), for: `pendente` for more than 6 h, `falhou`, `rejeitada`, `sem_tomador`,
-`aguardando_tomador`, `cancelamento_rejeitado` (the last four only if updated since the previous
-report), and a certificate that is expiring (60 days or less), invalid or for another CNPJ. Try it with
-`pc-nfse-check --dry-run`. State file: `/var/lib/pc-nfse-check/estado.json`.
+references (never CPF or names), for: `pendente` for more than 6 h (by creation), `cancelando` with no
+update for more than 6 h, `falhou`, `rejeitada`, `sem_tomador`, `aguardando_tomador`,
+`cancelamento_rejeitado` and `nao_emitir` with a DPS already sent (these six only if updated since the
+previous report), and a certificate that is expiring (60 days or less), invalid or for another CNPJ.
+Persistent conditions (the two 6 h ones, API and certificate) are re-sent only when they change or once a day.
+Try it with `pc-nfse-check --dry-run`. State file: `/var/lib/pc-nfse-check/estado.json`.
+
+The destination comes from `NFSE_CHECK_TO` in the environment or in `/etc/pc-nfse-check.env`
+(`NFSE_CHECK_TO=person@example.com`). The installer creates that file only if absent, with the variable
+commented out; while it is unset the check logs `NFSE_CHECK_TO nao definido` and sends nothing.
 
 ## Backup, retention and restore
 

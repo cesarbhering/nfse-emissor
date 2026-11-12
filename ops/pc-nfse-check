@@ -3,6 +3,7 @@
 
 Never prints or mails CPF/CNPJ/names: only counts and note ids/references.
 Always exits 0 (a timer must not flap). --dry-run prints instead of mailing.
+Destination: NFSE_CHECK_TO from the environment or from /etc/pc-nfse-check.env; unset means no e-mail.
 """
 import argparse
 import json
@@ -14,10 +15,35 @@ import time
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
-DEST = "cesar.bhering@placacompleta.com.br"
+ENV_FILE = "/etc/pc-nfse-check.env"
 ESTADOS_NOVOS = ["falhou", "rejeitada", "sem_tomador", "aguardando_tomador", "cancelamento_rejeitado"]
 MAX_IDS = 10
 REENVIO_S = 24 * 3600  # persistent conditions are re-sent at most once a day
+# label -> key of the persistent conditions (same dedup: fingerprint of ids, re-sent after 24 h)
+PERSISTENTES = {
+    "pendente ha mais de 6 h": "pendente",
+    "cancelando ha mais de 6 h": "cancelando",
+}
+LABEL_NAO_EMITIR_DPS = "nao_emitir com DPS enviada (conferir na Sefin)"
+
+
+def destino(env_file):
+    """NFSE_CHECK_TO from the environment, else from env_file (KEY=VALUE lines). '' when unset."""
+    v = os.environ.get("NFSE_CHECK_TO", "").strip()
+    if v:
+        return v
+    try:
+        with open(env_file) as f:
+            for linha in f:
+                linha = linha.strip()
+                if linha.startswith("#") or "=" not in linha:
+                    continue
+                k, val = linha.split("=", 1)
+                if k.strip() == "NFSE_CHECK_TO":
+                    return val.strip().strip("\"'")
+    except OSError:
+        pass
+    return ""
 
 
 def iso(dt):
@@ -61,6 +87,22 @@ def itens_db(db_path, desde, agora):
         ).fetchall()
         if rows:
             out["pendente ha mais de 6 h"] = rows
+        # retries bump atualizado_em, so this means no progress (or no answer) for 6 h
+        rows = con.execute(
+            "SELECT id, referencia FROM notas WHERE estado='cancelando' AND atualizado_em < ? ORDER BY atualizado_em",
+            (corte,),
+        ).fetchall()
+        if rows:
+            out["cancelando ha mais de 6 h"] = rows
+        # a DPS was sent: only Sefin knows whether it became a nota (reported once, like the new states)
+        q = "SELECT id, referencia FROM notas WHERE estado='nao_emitir' AND id_dps IS NOT NULL"
+        args = []
+        if desde:
+            q += " AND atualizado_em > ?"
+            args.append(desde)
+        rows = con.execute(q + " ORDER BY atualizado_em", args).fetchall()
+        if rows:
+            out[LABEL_NAO_EMITIR_DPS] = rows
         for est in ESTADOS_NOVOS:
             q = "SELECT id, referencia FROM notas WHERE estado=?"
             args = [est]
@@ -80,8 +122,14 @@ def main():
     ap.add_argument("--url", default="http://127.0.0.1:8405/v1/saude")
     ap.add_argument("--db", default="/opt/nfse-emissor/data/nfse.db")
     ap.add_argument("--state", default="/var/lib/pc-nfse-check/estado.json")
+    ap.add_argument("--env-file", default=ENV_FILE)
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
+
+    dest = destino(a.env_file)
+    if not dest and not a.dry_run:
+        print("nfse-check: NFSE_CHECK_TO nao definido (env ou %s); nada enviado" % a.env_file)
+        return
 
     agora = datetime.now(timezone.utc)
     est = carregar_estado(a.state)
@@ -115,8 +163,8 @@ def main():
         ids = ", ".join("%s (%s)" % (i, r) for i, r in rows[:MAX_IDS])
         mais = " ... +%d" % (len(rows) - MAX_IDS) if len(rows) > MAX_IDS else ""
         linha = "%s: %d -> %s%s" % (label, len(rows), ids, mais)
-        if label.startswith("pendente"):
-            pers["pendente"] = (linha, ",".join(sorted(str(i) for i, _ in rows)), len(rows))
+        if label in PERSISTENTES:
+            pers[PERSISTENTES[label]] = (linha, ",".join(sorted(str(i) for i, _ in rows)), len(rows))
         else:
             linhas_notas.append(linha)
             total_notas += len(rows)
@@ -152,7 +200,7 @@ def main():
     if agora_epoch - est.get("ultimo_envio_epoch", 0) < 3600:
         print("nfse-check: ha itens, mas o ultimo e-mail foi ha menos de 1 h")
         return
-    r = subprocess.run(["pc-mail", "--to", DEST, "--subject", assunto, "--body", corpo],
+    r = subprocess.run(["pc-mail", "--to", dest, "--subject", assunto, "--body", corpo],
                        capture_output=True, text=True)
     if r.returncode == 0:
         salvar_estado(a.state, novo_estado())

@@ -27,5 +27,15 @@ if [[ ! -e "$BASE/.env" ]]; then
 else
   echo "$BASE/.env ja existe: mantido."
 fi
+if [[ ! -e /etc/pc-nfse-check.env ]]; then
+  install -m 600 /dev/null /etc/pc-nfse-check.env
+  cat > /etc/pc-nfse-check.env <<'ENV'
+# Destination of the pc-nfse-check alert e-mail (pc-mail --to). Unset = no e-mail is sent.
+# NFSE_CHECK_TO=
+ENV
+  echo "CRIADO /etc/pc-nfse-check.env: defina NFSE_CHECK_TO para receber os alertas."
+else
+  echo "/etc/pc-nfse-check.env ja existe: mantido."
+fi
 echo "Certificado: copie o PFX para $BASE/certs/ (chmod 600) manualmente."
 systemctl list-timers --no-pager | grep nfse || true
