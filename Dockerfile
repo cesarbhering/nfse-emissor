@@ -2,7 +2,7 @@
 # the build stage has the toolchain and runs the tests, the final image only
 # carries the result.
 FROM node:22-alpine AS build
-RUN apk add --no-cache python3 make g++ libxml2-utils openssl
+RUN apk add --no-cache python3 make g++ libxml2-utils openssl bash
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
