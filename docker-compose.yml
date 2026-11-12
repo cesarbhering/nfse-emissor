@@ -1,0 +1,39 @@
+name: nfse-emissor
+
+services:
+  nfse:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: nfse-emissor:latest
+    container_name: nfse-emissor
+    restart: unless-stopped
+    networks:
+      coolify:
+        aliases:
+          - nfse
+    env_file:
+      - /opt/nfse-emissor/.env
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+    # loopback only: used by the Cloudflare tunnel ingress (emissor.<domain>) and the host timers
+    ports:
+      - "127.0.0.1:8405:3000"
+    volumes:
+      # data holds nfse.db (+ WAL) and danfse/ PDFs (5-year legal retention)
+      - /opt/nfse-emissor/data:/data
+      - /opt/nfse-emissor/certs:/certs:ro
+    # PEM key and cert converted from the PFX live only in memory (never on the image layer or disk)
+    tmpfs:
+      - /run/nfse:mode=0700,size=1m
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/v1/saude').then(r=>r.ok?process.exit(0):process.exit(1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+    # also reachable on the coolify network via hostname nfse (http://nfse:3000)
+
+networks:
+  coolify:
+    external: true

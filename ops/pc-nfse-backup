@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# pc-nfse-backup: consistent SQLite dump + DANFSe archive -> gzip -> Cloudflare R2.
+# DB dumps: 30 days of retention. DANFSe archives are NEVER deleted (5-year legal retention).
+# R2 credentials in /root/.r2-credentials (chmod 600). Log in /var/log/pc-nfse-backup.log
+set -euo pipefail
+
+CRED_FILE="${R2_CRED_FILE:-/root/.r2-credentials}"
+CONTAINER="${NFSE_CONTAINER:-nfse-emissor}"
+DANFSE_DIR="${NFSE_DANFSE_HOST_DIR:-/opt/nfse-emissor/data/danfse}"
+PREFIX="${NFSE_R2_PREFIX:-nfse}"
+RETENTION="${RETENTION:-30d}"
+LOG="${NFSE_BACKUP_LOG:-/var/log/pc-nfse-backup.log}"
+
+log(){ echo "[$(date -u +%FT%TZ)] $*" | tee -a "$LOG"; }
+
+[[ -r "$CRED_FILE" ]] || { log "ERRO: $CRED_FILE ausente"; exit 1; }
+# shellcheck disable=SC1090
+set -a; . "$CRED_FILE"; set +a
+
+export RCLONE_CONFIG_R2_TYPE=s3
+export RCLONE_CONFIG_R2_PROVIDER=Cloudflare
+export RCLONE_CONFIG_R2_REGION=auto
+export RCLONE_CONFIG_R2_NO_CHECK_BUCKET=true
+export RCLONE_CONFIG_R2_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID"
+export RCLONE_CONFIG_R2_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY"
+export RCLONE_CONFIG_R2_ENDPOINT="$R2_ENDPOINT"
+
+STAMP="$(date -u +%Y%m%d-%H%M%S)"
+DB_NAME="nfse-${STAMP}.db.gz"
+PDF_NAME="danfse-${STAMP}.tar.gz"
+TMP_DB="$(mktemp /tmp/nfse-backup-${STAMP}.db.XXXX)"
+TMP_GZ="$(mktemp /tmp/${DB_NAME}.XXXX)"
+TMP_TAR="$(mktemp /tmp/${PDF_NAME}.XXXX)"
+trap 'rm -f "$TMP_DB" "$TMP_GZ" "$TMP_TAR"' EXIT
+
+log "iniciando backup consistente do nfse.db (container ${CONTAINER})"
+# better-sqlite3 .backup inside the container: consistent with WAL active, does not block the service.
+if ! docker exec "$CONTAINER" node -e "
+  const Database = require('better-sqlite3');
+  const db = new Database(process.env.NFSE_DB_PATH || '/data/nfse.db', { readonly: true });
+  db.backup('/tmp/nfse-backup.db').then(() => process.exit(0)).catch((e) => { console.error(e); process.exit(1); });
+" 2>>"$LOG"; then
+  log "ERRO: sqlite backup falhou dentro do container"; exit 1
+fi
+docker cp "${CONTAINER}:/tmp/nfse-backup.db" "$TMP_DB" 2>>"$LOG" || { log "ERRO: docker cp falhou"; exit 1; }
+docker exec "$CONTAINER" rm -f /tmp/nfse-backup.db 2>>"$LOG" || true
+
+gzip -9 -c "$TMP_DB" > "$TMP_GZ" 2>>"$LOG" || { log "ERRO: gzip falhou"; exit 1; }
+BYTES=$(stat -c%s "$TMP_GZ") || { log "ERRO: stat do dump falhou"; exit 1; }
+if [[ "$BYTES" -lt 1000 ]]; then log "ERRO: dump suspeito (${BYTES} bytes)"; exit 1; fi
+log "dump OK ($(du -h "$TMP_GZ" | cut -f1)), enviando..."
+rclone copyto "$TMP_GZ" "R2:${R2_BUCKET}/${PREFIX}/db/${DB_NAME}" 2>>"$LOG" \
+  || { log "ERRO: upload do dump falhou"; exit 1; }
+log "upload OK: R2:${R2_BUCKET}/${PREFIX}/db/${DB_NAME}"
+
+# DANFSe PDFs: full archive each run, uploaded under a timestamped name and never deleted.
+if [[ -d "$DANFSE_DIR" ]] && [[ -n "$(ls -A "$DANFSE_DIR" 2>/dev/null)" ]]; then
+  tar -czf "$TMP_TAR" -C "$DANFSE_DIR" . 2>>"$LOG" || { log "ERRO: tar dos DANFSe falhou"; exit 1; }
+  rclone copyto "$TMP_TAR" "R2:${R2_BUCKET}/${PREFIX}/danfse/${PDF_NAME}" 2>>"$LOG" \
+    || { log "ERRO: upload dos DANFSe falhou"; exit 1; }
+  log "upload OK: R2:${R2_BUCKET}/${PREFIX}/danfse/${PDF_NAME}"
+else
+  log "sem DANFSe para arquivar"
+fi
+
+# retention applies ONLY to db dumps. Never touch ${PREFIX}/danfse/.
+DELETED_OUT=$(rclone delete --min-age "$RETENTION" "R2:${R2_BUCKET}/${PREFIX}/db/" -v 2>&1) \
+  || { echo "$DELETED_OUT" >>"$LOG"; log "ERRO: rclone delete (retencao) falhou"; exit 1; }
+DELETED=$(grep -c "Deleted" <<<"$DELETED_OUT" || true)
+log "retencao dumps (${RETENTION}): ${DELETED} removido(s)"
+log "backup concluido. Dumps no bucket: $(rclone lsf "R2:${R2_BUCKET}/${PREFIX}/db/" 2>/dev/null | wc -l)"
