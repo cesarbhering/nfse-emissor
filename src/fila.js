@@ -99,7 +99,7 @@ export function criarFila({
     let assinado = nota.xml_dps;
     if (!assinado) {
       const emitente = {
-        cnpj: config.cnpj, im: config.im, endereco: config.endereco, cTribNac: config.cTribNac,
+        cnpj: config.cnpj, im: config.im, endereco: config.endereco, cTribNac: config.cTribNac, pTotTribSN: config.pTotTribSN,
       };
       const { xml, idDps } = montarDps({
         nota, emitente, tpAmb: config.tpAmb, verAplic: config.verAplic, agora: agora(), finNFSe: config.finNFSe !== false,

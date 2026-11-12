@@ -7,6 +7,8 @@ const digitos = (s) => String(s ?? '').replace(/\D/g, '');
 export function montarDps({ nota, emitente, tpAmb, verAplic, agora, finNFSe = true }) {
   const cnpj = digitos(emitente.cnpj);
   const codMun = String(emitente.endereco.codMun);
+  // Lei 12.741: percentual aproximado dos tributos (Simples). E0712: ME/EPP nao pode usar indTotTrib.
+  const pTotTribSN = Number(emitente.pTotTribSN ?? 6).toFixed(2);
   const serie = String(nota.serie);
   const numero = String(nota.numero_dps);
   const idDps = 'DPS' + codMun + '2' + cnpj + serie.padStart(5, '0') + numero.padStart(15, '0');
@@ -39,7 +41,7 @@ export function montarDps({ nota, emitente, tpAmb, verAplic, agora, finNFSe = tr
     `<xDescServ>${esc(String(nota.descricao).slice(0, 2000))}</xDescServ></cServ></serv>` +
     `<valores><vServPrest><vServ>${vServ}</vServ></vServPrest>` +
     `<trib><tribMun><tribISSQN>1</tribISSQN><tpRetISSQN>1</tpRetISSQN></tribMun>` +
-    `<totTrib><indTotTrib>0</indTotTrib></totTrib></trib></valores>` +
+    `<totTrib><pTotTribSN>${pTotTribSN}</pTotTribSN></totTrib></trib></valores>` +
     `</infDPS></DPS>`;
 
   return { xml, idDps };

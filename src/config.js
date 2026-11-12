@@ -41,6 +41,8 @@ export function config() {
       uf: e.NFSE_UF,
     },
     serie: e.NFSE_SERIE || '27',
+    // Percentual aproximado dos tributos do Simples (pTotTribSN), informativo. Conferir com o contador.
+    pTotTribSN: Number(e.NFSE_PTOT_TRIB_SN || '6'),
     cTribNac: e.NFSE_CTRIB_NAC || '170102',
     ambiente,
     tpAmb: ambiente === 'producao' ? 1 : 2,
