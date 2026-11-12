@@ -60,6 +60,11 @@ export function criarSefin({ baseUrl, cert, dispatcher }) {
   async function postar(caminho, campo, xml, tipo) {
     const { status, json } = await chamar('POST', caminho, { [campo]: gzipB64(xml) });
     if (status === 201 || status === 200) {
+      if (tipo === 'registrado') {
+        // Evento: a Sefin devolve o evento registrado (eventoXmlGZipB64), nao a NFS-e.
+        const xmlEvento = json?.eventoXmlGZipB64 ? gunzipB64(json.eventoXmlGZipB64) : null;
+        return { tipo, chaveAcesso: json?.chaveAcesso ?? null, xmlEvento };
+      }
       if (!json?.nfseXmlGZipB64) throw transitorio(status, 'POST (corpo sem nfse)');
       const xmlNfse = gunzipB64(json.nfseXmlGZipB64);
       const m = /<nNFSe>\s*(\d+)\s*<\/nNFSe>/.exec(xmlNfse);

@@ -78,10 +78,11 @@ test('enviarEvento 201: registrado, corpo com pedidoRegistroEventoXmlGZipB64', a
   let corpo;
   pool.intercept({ path: `${PATH}/nfse/${CHAVE}/eventos`, method: 'POST' }).reply(201, (opts) => {
     corpo = JSON.parse(opts.body);
-    return JSON.stringify({ ...fxJson('emitida.json'), nfseXmlGZipB64: gzipSync(fx('nfse.xml')).toString('base64') });
+    return JSON.stringify({ chaveAcesso: CHAVE, eventoXmlGZipB64: gzipSync('<evento ok/>').toString('base64') });
   }, JSON_H);
   const r = await sefin.enviarEvento(CHAVE, '<evt/>');
   assert.equal(r.tipo, 'registrado');
+  assert.equal(r.xmlEvento, '<evento ok/>');
   assert.equal(gunzipSync(Buffer.from(corpo.pedidoRegistroEventoXmlGZipB64, 'base64')).toString(), '<evt/>');
 });
 

@@ -124,7 +124,8 @@ export function criarFila({
     });
     const assinado = assinar(xml, { key: cert.key, cert: cert.cert });
     const r = await sefin.enviarEvento(nota.chave_acesso, assinado);
-    if (r.tipo === 'registrado') {
+    // E0840: o cancelamento ja esta vinculado a NFS-e (a tentativa anterior registrou e a resposta se perdeu).
+    if (r.tipo === 'registrado' || r.codigo === 'E0840') {
       const atual = db.notas.atualizar(nota.id, {
         estado: 'cancelada', cancelada_em: agora().toISOString(), xml_evento_cancel: assinado,
         proxima_tentativa_em: null, erro_codigo: null, erro_msg: null,

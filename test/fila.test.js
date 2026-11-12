@@ -346,6 +346,16 @@ test('cancelando vira cancelada com evento assinado e webhook', async () => {
   assert.deepEqual(c.chamadas.webhook, [['nota.cancelada', n.id]]);
 });
 
+test('E0840 (cancelamento ja vinculado) conta como cancelada', async () => {
+  const c = cenario({ sefin: { enviarEvento: async () => ({ tipo: 'rejeitada', codigo: 'E0840', mensagem: 'ja cancelada' }) } });
+  const n = notaCancelando(c);
+  await c.fila.tick();
+  const r = c.db.notas.porId(n.id);
+  assert.equal(r.estado, 'cancelada');
+  assert.equal(r.erro_codigo, null);
+  assert.deepEqual(c.chamadas.webhook, [['nota.cancelada', n.id]]);
+});
+
 test('cancelamento rejeitado guarda codigo e avisa', async () => {
   const c = cenario({ sefin: { enviarEvento: async () => ({ tipo: 'rejeitada', codigo: 'E999', mensagem: 'fora do prazo' }) } });
   const n = notaCancelando(c);
