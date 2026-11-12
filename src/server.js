@@ -6,6 +6,7 @@ import { carregarCert, estadoCert } from './cert.js';
 import { abrirDb } from './db.js';
 import { criarSefin } from './sefin.js';
 import { criarFila } from './fila.js';
+import { criarWebhook } from './webhook.js';
 import { criarDanfse } from './danfse.js';
 
 const cfg = config();
@@ -17,14 +18,17 @@ const db = abrirDb(cfg.dbPath, { serie: cfg.serie });
 const sefin = criarSefin({ baseUrl: cfg.baseUrl, cert });
 mkdirSync(cfg.danfseDir, { recursive: true });
 const gerarDanfse = criarDanfse({ dir: cfg.danfseDir }).gerar;
-const fila = criarFila({ db, sefin, cert, config: cfg, gerarDanfse });
+const webhook = criarWebhook({ db });
+const fila = criarFila({ db, sefin, cert, config: cfg, gerarDanfse, webhook });
 if (carregado.ok) fila.iniciar(30000);
+webhook.iniciar(15000);
 
 const app = construirApp({ db, cert, fila, ambiente: cfg.ambiente });
 
 for (const sinal of ['SIGTERM', 'SIGINT']) {
   process.once(sinal, async () => {
     await fila.parar();
+    await webhook.parar();
     await app.close();
     process.exit(0);
   });

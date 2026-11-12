@@ -26,6 +26,8 @@ const COLUNAS_ATUALIZAVEIS = new Set([
   'danfse_path', 'emitida_em', 'cancelada_em', 'email', 'metadados',
 ]);
 
+const COLUNAS_WEBHOOK = new Set(['tentativas', 'proxima_em', 'entregue_em', 'ultimo_status']);
+
 export function abrirDb(caminho, { serie = process.env.NFSE_SERIE || '27' } = {}) {
   const raw = new Database(caminho);
   raw.pragma('journal_mode = WAL');
@@ -45,6 +47,9 @@ export function abrirDb(caminho, { serie = process.env.NFSE_SERIE || '27' } = {}
       return raw.prepare(
         'SELECT id, nome, ativo, webhook_url, webhook_segredo FROM clientes WHERE chave_hash = ?',
       ).get(hash);
+    },
+    porId(id) {
+      return raw.prepare('SELECT id, nome, ativo, webhook_url, webhook_segredo FROM clientes WHERE id = ?').get(id);
     },
     definirWebhook(id, { url, segredo }) {
       raw.prepare('UPDATE clientes SET webhook_url = ?, webhook_segredo = ? WHERE id = ?').run(url, segredo, id);
@@ -127,9 +132,34 @@ export function abrirDb(caminho, { serie = process.env.NFSE_SERIE || '27' } = {}
     },
   };
 
+  const webhooks = {
+    criar({ notaId, evento, proximaEm = null, entregueEm = null }) {
+      const id = gerarId();
+      raw.prepare(`INSERT INTO webhooks_envios (id, nota_id, evento, tentativas, proxima_em, entregue_em)
+        VALUES (?, ?, ?, 0, ?, ?)`).run(id, notaId, evento, proximaEm, entregueEm);
+      return raw.prepare('SELECT * FROM webhooks_envios WHERE id = ?').get(id);
+    },
+    pendentes(agoraIso) {
+      return raw.prepare(`SELECT * FROM webhooks_envios WHERE entregue_em IS NULL
+        AND proxima_em IS NOT NULL AND proxima_em <= ? ORDER BY proxima_em, id`).all(agoraIso);
+    },
+    atualizar(id, campos) {
+      const chaves = Object.keys(campos);
+      for (const k of chaves) {
+        if (!COLUNAS_WEBHOOK.has(k)) throw new Error(`coluna nao atualizavel: ${k}`);
+      }
+      if (chaves.length > 0) {
+        raw.prepare(`UPDATE webhooks_envios SET ${chaves.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`)
+          .run(...chaves.map((k) => campos[k]), id);
+      }
+      return raw.prepare('SELECT * FROM webhooks_envios WHERE id = ?').get(id);
+    },
+  };
+
   return {
     raw,
     clientes,
+    webhooks,
     notas,
     numeracao,
     ultimaEmissao: () => raw.prepare('SELECT MAX(emitida_em) AS m FROM notas').get().m ?? null,
