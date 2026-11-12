@@ -176,3 +176,14 @@ test('API /v1 continua exigindo Bearer com admin ligado', async () => {
   assert.equal(r.statusCode, 401);
   assert.deepEqual(r.json(), { erro: 'chave_invalida' });
 });
+
+test('caminho com percent-encoding nao contorna a autenticacao', async () => {
+  const { app, emitida } = montar();
+  for (const url of ['/%61dmin', '/%61dmin/notas/' + emitida.id + '/xml', `/admin/notas/${emitida.id}/%78ml`, '/%61dmin/notas/' + emitida.id + '/pdf']) {
+    const r = await app.inject({ method: 'GET', url });
+    assert.ok(r.statusCode === 401 || r.statusCode === 404, `${url} ${r.statusCode}`);
+    assert.ok(!r.body.includes('ped-emitida') && !r.body.includes('<NFSe>'), url);
+  }
+  const r = await app.inject({ method: 'POST', url: `/%61dmin/notas/${emitida.id}/cancelar`, headers: { 'content-type': 'application/x-www-form-urlencoded' }, payload: 'motivo=x' });
+  assert.ok(r.statusCode === 401 || r.statusCode === 404);
+});

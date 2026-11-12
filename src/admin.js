@@ -23,8 +23,6 @@ export function registrarAdmin(app, { db, config }) {
   });
 
   app.addHook('onRequest', async (req, reply) => {
-    const caminho = req.url.split('?')[0];
-    if (caminho !== '/admin' && !caminho.startsWith('/admin/')) return;
     const m = /^Basic (.+)$/.exec(req.headers.authorization ?? '');
     const decodificado = m ? Buffer.from(m[1], 'base64').toString('utf8') : '';
     const i = decodificado.indexOf(':');

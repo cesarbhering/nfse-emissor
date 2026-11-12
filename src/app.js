@@ -20,11 +20,16 @@ export function construirApp(deps = {}) {
     ultima_emissao: deps.db?.ultimaEmissao?.() ?? null,
   }));
 
-  registrarAuth(app, deps.db);
+  app.decorateRequest('cliente', null);
   if (deps.db) {
-    registrarRotasNotas(app, { db: deps.db });
-    registrarRotasArquivos(app, { db: deps.db });
-    if (deps.config?.adminUser && deps.config?.adminSenha) registrarAdmin(app, { db: deps.db, config: deps.config });
+    app.register(async (v1) => {
+      registrarAuth(v1, deps.db);
+      registrarRotasNotas(v1, { db: deps.db });
+      registrarRotasArquivos(v1, { db: deps.db });
+    });
+    if (deps.config?.adminUser && deps.config?.adminSenha) {
+      app.register(async (adm) => registrarAdmin(adm, { db: deps.db, config: deps.config }));
+    }
   }
 
   return app;

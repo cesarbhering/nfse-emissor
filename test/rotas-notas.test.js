@@ -170,3 +170,13 @@ test('cli criarCliente gera chave de 32 bytes e guarda so o hash', () => {
   assert.equal(Buffer.from(chave, 'base64url').length, 32);
   assert.equal(db.clientes.porChaveHash(hashChave(chave)).id, id);
 });
+
+test('percent-encoding no caminho /v1 nao contorna o Bearer', async () => {
+  const { app } = montar();
+  for (const url of ['/%761/notas/x', '/v1/%6Eotas/x', '/v1/notas/x/%70df']) {
+    const r = await app.inject({ method: 'GET', url });
+    assert.ok(r.statusCode === 401 || r.statusCode === 404, `${url} ${r.statusCode}`);
+  }
+  const r = await app.inject({ method: 'POST', url: '/%761/notas', payload: corpo() });
+  assert.ok(r.statusCode === 401 || r.statusCode === 404);
+});
