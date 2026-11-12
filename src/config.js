@@ -44,6 +44,9 @@ export function config() {
     cTribNac: e.NFSE_CTRIB_NAC || '170102',
     ambiente,
     tpAmb: ambiente === 'producao' ? 1 : 2,
+    // NT 009 (finNFSe) vale na producao restrita desde 20/10/2026; a producao ainda rejeita o campo (12/11/2026).
+    // NFSE_LEIAUTE=nt009|antigo forca; sem a env, segue o ambiente.
+    finNFSe: e.NFSE_LEIAUTE ? e.NFSE_LEIAUTE === 'nt009' : ambiente !== 'producao',
     baseUrl: URLS[ambiente],
     certPfx: e.NFSE_CERT_PFX,
     certSenha: e.NFSE_CERT_SENHA,

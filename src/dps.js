@@ -4,7 +4,7 @@ const NS = 'http://www.sped.fazenda.gov.br/nfse';
 
 const digitos = (s) => String(s ?? '').replace(/\D/g, '');
 
-export function montarDps({ nota, emitente, tpAmb, verAplic, agora }) {
+export function montarDps({ nota, emitente, tpAmb, verAplic, agora, finNFSe = true }) {
   const cnpj = digitos(emitente.cnpj);
   const codMun = String(emitente.endereco.codMun);
   const serie = String(nota.serie);
@@ -29,7 +29,7 @@ export function montarDps({ nota, emitente, tpAmb, verAplic, agora }) {
     `<nDPS>${esc(numero)}</nDPS>` +
     `<dCompet>${esc(nota.competencia)}</dCompet>` +
     `<tpEmit>1</tpEmit>` +
-    `<finNFSe>0</finNFSe>` +
+    (finNFSe ? `<finNFSe>0</finNFSe>` : '') +
     `<cLocEmi>${codMun}</cLocEmi>` +
     `<prest><CNPJ>${cnpj}</CNPJ>${im}` +
     `<regTrib><opSimpNac>3</opSimpNac><regApTribSN>1</regApTribSN><regEspTrib>0</regEspTrib></regTrib></prest>` +

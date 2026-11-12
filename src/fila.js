@@ -102,7 +102,7 @@ export function criarFila({
         cnpj: config.cnpj, im: config.im, endereco: config.endereco, cTribNac: config.cTribNac,
       };
       const { xml, idDps } = montarDps({
-        nota, emitente, tpAmb: config.tpAmb, verAplic: config.verAplic, agora: agora(),
+        nota, emitente, tpAmb: config.tpAmb, verAplic: config.verAplic, agora: agora(), finNFSe: config.finNFSe !== false,
       });
       assinado = assinar(xml, { key: cert.key, cert: cert.cert });
       db.notas.atualizar(nota.id, { id_dps: idDps, xml_dps: assinado });

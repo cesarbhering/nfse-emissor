@@ -37,6 +37,9 @@ test('vServ de 3990 centavos e 39.90 e dhEmi em -03:00', () => {
   assert.match(xml, /<dhEmi>2026-11-12T12:30:00-03:00<\/dhEmi>/);
   assert.match(xml, /versao="1\.01"/);
   assert.match(xml, /<tpEmit>1<\/tpEmit><finNFSe>0<\/finNFSe><cLocEmi>/);
+  const semFin = montarDps({ ...base(), finNFSe: false }).xml;
+  assert.match(semFin, /<tpEmit>1<\/tpEmit><cLocEmi>/);
+  assert.doesNotMatch(semFin, /finNFSe/);
 });
 
 test('tomador CPF e CNPJ', () => {
