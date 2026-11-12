@@ -79,14 +79,12 @@ test('reenvio reutiliza o xml_dps gravado (tomador ja limpo)', async () => {
 });
 
 test('recupera nota apos timeout sem reenviar', async () => {
-  let primeira = true;
   const { db, fila, nova, chamadas, avancar } = cenario({
     sefin: {
       enviarDps: async () => { chamadas.enviar++; throw new ErroTransitorio('timeout'); },
       consultarDps: async () => { chamadas.consultarDps++; return { existe: true, chaveAcesso: 'CH9' }; },
     },
   });
-  void primeira;
   const n = nova();
   await fila.tick();
   let r = db.notas.porId(n.id);
@@ -156,7 +154,7 @@ test('falhou depois de 3 dias', async () => {
 });
 
 test('guarda de duplicidade transitoria agenda nova tentativa', async () => {
-  const { db, fila, nova, chamadas, avancar } = cenario();
+  const { db, nova, chamadas } = cenario();
   const n = nova();
   db.notas.atualizar(n.id, { tentativas: 1, id_dps: 'DPSX' });
   const f2 = criarFila({
@@ -172,7 +170,6 @@ test('guarda de duplicidade transitoria agenda nova tentativa', async () => {
   assert.equal(r.estado, 'pendente');
   assert.equal(r.tentativas, 2);
   assert.equal(chamadas.enviar, 0);
-  void fila; void avancar;
 });
 
 test('erro inesperado marca falhou com o nome do erro e segue para a proxima', async () => {
@@ -222,9 +219,96 @@ test('contagem soma falhou e rejeitada em falhas', async () => {
   assert.deepEqual(fila.contagem(), { pendentes: 1, falhas: 2 });
 });
 
-test('iniciar/parar nao deixa timer pendurado', async () => {
-  const { fila } = cenario();
-  fila.iniciar(10);
-  fila.iniciar(10);
-  fila.parar();
+test('guarda roda sempre que id_dps existe, mesmo com tentativas 0', async () => {
+  const { db, fila, nova, chamadas } = cenario({
+    sefin: { consultarDps: async () => ({ existe: true, chaveAcesso: 'CHX' }) },
+  });
+  const n = nova();
+  db.notas.atualizar(n.id, { id_dps: 'DPSX', xml_dps: '<x/>' });
+  await fila.tick();
+  const r = db.notas.porId(n.id);
+  assert.equal(r.estado, 'emitida');
+  assert.equal(r.chave_acesso, 'CHX');
+  assert.equal(chamadas.enviar, 0);
+});
+
+test('no limite, consulta final: se existe, emitida em vez de falhou', async () => {
+  const { db, nova, chamadas } = cenario();
+  const n = nova();
+  db.notas.atualizar(n.id, { tentativas: 9, id_dps: 'DPSX', xml_dps: '<x/>' });
+  // 1a consulta (guarda) nao acha; envio falha; consulta final acha
+  const f2 = criarFila({
+    db, cert: { ok: true }, config, agora: () => new Date(), assinar: (x) => x,
+    webhook: { enfileirar: (ev, x) => chamadas.webhook.push([ev, x.id]) },
+    sefin: (() => {
+      let k = 0;
+      return {
+        consultarDps: async () => (k++ === 0 ? { existe: false } : { existe: true, chaveAcesso: 'CHY' }),
+        consultarNfse: async () => ({ xmlNfse: XML_NFSE }),
+        enviarDps: async () => { throw new ErroTransitorio('x'); },
+      };
+    })(),
+  });
+  await f2.tick();
+  assert.equal(db.notas.porId(n.id).estado, 'emitida');
+  assert.deepEqual(chamadas.webhook, [['nota.emitida', n.id]]);
+});
+
+test('cert.estado().ok falso bloqueia o tick', async () => {
+  const { db, nova } = cenario();
+  const n = nova();
+  let ok = true;
+  const f = criarFila({
+    db, config, assinar: (x) => x, cert: { ok: true, key: 'k', cert: 'c', estado: () => ({ ok }) },
+    sefin: { enviarDps: async () => { throw new Error('nao deveria'); } },
+  });
+  ok = false;
+  await f.tick();
+  assert.equal(db.notas.porId(n.id).estado, 'pendente');
+});
+
+test('tick sobreposto nao reprocessa e parar() espera o tick em andamento', async () => {
+  let liberar; const trava = new Promise((r) => { liberar = r; });
+  const { db, fila, nova, chamadas } = cenario({
+    sefin: { enviarDps: async () => { chamadas.enviar++; await trava; return { tipo: 'emitida', chaveAcesso: 'C', idDps: 'x', xmlNfse: XML_NFSE, numeroNfse: '1' }; } },
+  });
+  const n = nova();
+  const t1 = fila.tick();
+  const t2 = fila.tick();
+  let parou = false;
+  const p = fila.parar().then(() => { parou = true; });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(parou, false);
+  liberar();
+  await Promise.all([t1, t2, p]);
+  assert.equal(chamadas.enviar, 1);
+  assert.equal(db.notas.porId(n.id).estado, 'emitida');
+});
+
+test('falha de tick no intervalo nao vira rejeicao nao tratada', async () => {
+  const { db, fila } = cenario();
+  db.notas.pendentesParaProcessar = () => { throw new TypeError('boom'); };
+  const aviso = [];
+  const orig = console.warn; console.warn = (...a) => aviso.push(a.join(' '));
+  try {
+    fila.iniciar(5);
+    await new Promise((r) => setTimeout(r, 30));
+    await fila.parar();
+  } finally { console.warn = orig; }
+  assert.ok(aviso.some((l) => l.includes('[fila] tick falhou: TypeError')));
+});
+
+test('danfse com erro: nota continua emitida e loga aviso', async () => {
+  const { db, nova } = cenario();
+  const n = nova();
+  const f = criarFila({
+    db, config, assinar: (x) => x, cert: { ok: true, key: 'k', cert: 'c' },
+    sefin: { enviarDps: async () => ({ tipo: 'emitida', chaveAcesso: 'C', idDps: 'x', xmlNfse: XML_NFSE, numeroNfse: '1' }) },
+    gerarDanfse: async () => { throw new RangeError('x'); },
+  });
+  const aviso = [];
+  const orig = console.warn; console.warn = (...a) => aviso.push(a.join(' '));
+  try { await f.tick(); } finally { console.warn = orig; }
+  assert.equal(db.notas.porId(n.id).estado, 'emitida');
+  assert.ok(aviso.some((l) => l.includes(n.id) && l.includes('RangeError')));
 });

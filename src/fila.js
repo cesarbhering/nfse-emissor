@@ -17,7 +17,8 @@ export function criarFila({
   agora = () => new Date(),
 }) {
   let timer = null;
-  let emTick = false;
+  let emTick = null;
+  const certOk = () => Boolean(cert?.ok) && (cert.estado ? Boolean(cert.estado()?.ok) : true);
 
   async function finalizarEmitida(nota, { chaveAcesso, xmlNfse, numeroNfse }) {
     let atual = db.notas.atualizar(nota.id, {
@@ -33,8 +34,9 @@ export function criarFila({
     try {
       const caminho = await gerarDanfse(atual, xmlNfse);
       if (caminho) atual = db.notas.atualizar(nota.id, { danfse_path: caminho });
-    } catch {
+    } catch (e) {
       // DANFSE e secundario: a nota ja esta emitida; nao reverter.
+      console.warn(`[fila] danfse falhou nota=${nota.id}: ${e?.name}`);
     }
     await webhook.enfileirar('nota.emitida', atual);
   }
@@ -51,6 +53,11 @@ export function criarFila({
     const t = agora();
     const idade = t.getTime() - new Date(nota.criado_em).getTime();
     if (tentativas >= MAX_TENTATIVAS || idade > MAX_IDADE_MS) {
+      if (nota.id_dps) {
+        try {
+          if (await recuperarSeExiste(nota)) return;
+        } catch { /* sem resposta: segue para falhou */ }
+      }
       return falhar(nota, 'limite de tentativas', { tentativas });
     }
     db.notas.atualizar(nota.id, {
@@ -59,15 +66,18 @@ export function criarFila({
     });
   }
 
+  // Se o SEFIN ja tem a DPS (envio anterior aceito mas resposta perdida), finaliza sem reenviar.
+  async function recuperarSeExiste(nota) {
+    const g = await sefin.consultarDps(nota.id_dps);
+    if (!g.existe) return false;
+    const { xmlNfse } = await sefin.consultarNfse(g.chaveAcesso);
+    const m = /<nNFSe>\s*(\d+)\s*<\/nNFSe>/.exec(xmlNfse);
+    await finalizarEmitida(nota, { chaveAcesso: g.chaveAcesso, xmlNfse, numeroNfse: m ? m[1] : null });
+    return true;
+  }
+
   async function emitir(nota) {
-    if (nota.tentativas > 0 && nota.id_dps) {
-      const g = await sefin.consultarDps(nota.id_dps);
-      if (g.existe) {
-        const { xmlNfse } = await sefin.consultarNfse(g.chaveAcesso);
-        const m = /<nNFSe>\s*(\d+)\s*<\/nNFSe>/.exec(xmlNfse);
-        return finalizarEmitida(nota, { chaveAcesso: g.chaveAcesso, xmlNfse, numeroNfse: m ? m[1] : null });
-      }
-    }
+    if (nota.id_dps && (await recuperarSeExiste(nota))) return;
     // Reenvio reutiliza o DPS assinado ja gravado (o tomador foi limpo na 1a tentativa).
     let assinado = nota.xml_dps;
     if (!assinado) {
@@ -91,7 +101,7 @@ export function criarFila({
   }
 
   async function processarUma(nota) {
-    if (!cert?.ok) return;
+    if (!certOk()) return;
     if (nota.estado === 'cancelando') {
       // TODO Task 9: processar cancelamento. Nada a fazer por enquanto.
       return;
@@ -105,15 +115,19 @@ export function criarFila({
     }
   }
 
-  async function tick() {
-    if (!cert?.ok) return;
-    for (const nota of db.notas.pendentesParaProcessar(agora().toISOString())) {
-      try {
-        await processarUma(nota);
-      } catch (e) {
-        try { await falhar(nota, e?.name || 'Error'); } catch { /* segue para a proxima */ }
+  function tick() {
+    if (emTick) return emTick;
+    if (!certOk()) return Promise.resolve();
+    emTick = (async () => {
+      for (const nota of db.notas.pendentesParaProcessar(agora().toISOString())) {
+        try {
+          await processarUma(nota);
+        } catch (e) {
+          try { await falhar(nota, e?.name || 'Error'); } catch { /* segue para a proxima */ }
+        }
       }
-    }
+    })().finally(() => { emTick = null; });
+    return emTick;
   }
 
   return {
@@ -126,15 +140,14 @@ export function criarFila({
     iniciar(intervaloMs = 30000) {
       if (timer) return;
       timer = setInterval(async () => {
-        if (emTick) return;
-        emTick = true;
-        try { await tick(); } finally { emTick = false; }
+        try { await tick(); } catch (e) { console.warn('[fila] tick falhou:', e?.name); }
       }, intervaloMs);
       timer.unref();
     },
-    parar() {
+    async parar() {
       if (timer) clearInterval(timer);
       timer = null;
+      try { await emTick; } catch { /* ja registrado pelo chamador do tick */ }
     },
   };
 }

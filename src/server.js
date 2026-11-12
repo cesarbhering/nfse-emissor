@@ -21,7 +21,7 @@ const app = construirApp({ db, cert, fila, ambiente: cfg.ambiente });
 
 for (const sinal of ['SIGTERM', 'SIGINT']) {
   process.once(sinal, async () => {
-    fila.parar();
+    await fila.parar();
     await app.close();
     process.exit(0);
   });
