@@ -13,8 +13,8 @@ const cert = { ...carregado, estado: () => estadoCert(carregado, cfg.cnpj) };
 
 mkdirSync(dirname(cfg.dbPath), { recursive: true });
 const db = abrirDb(cfg.dbPath, { serie: cfg.serie });
-const sefin = criarSefin({ baseUrl: cfg.baseUrl, cert: carregado });
-const fila = criarFila({ db, sefin, cert: carregado, config: cfg });
+const sefin = criarSefin({ baseUrl: cfg.baseUrl, cert });
+const fila = criarFila({ db, sefin, cert, config: cfg });
 if (carregado.ok) fila.iniciar(30000);
 
 const app = construirApp({ db, cert, fila, ambiente: cfg.ambiente });

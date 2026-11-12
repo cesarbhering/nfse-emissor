@@ -312,3 +312,17 @@ test('danfse com erro: nota continua emitida e loga aviso', async () => {
   assert.equal(db.notas.porId(n.id).estado, 'emitida');
   assert.ok(aviso.some((l) => l.includes(n.id) && l.includes('RangeError')));
 });
+
+test('falha ao enfileirar webhook nao rebaixa nota emitida', async () => {
+  const { db, nova } = cenario();
+  const n = nova();
+  const f = criarFila({
+    db, config, assinar: (x) => x, cert: { ok: true, key: 'k', cert: 'c' },
+    sefin: { enviarDps: async () => ({ tipo: 'emitida', chaveAcesso: 'C', idDps: 'x', xmlNfse: XML_NFSE, numeroNfse: '1' }) },
+    webhook: { enfileirar: async () => { throw new RangeError('fila cheia'); } },
+  });
+  const orig = console.warn; const av = []; console.warn = (...a) => av.push(a.join(' '));
+  try { await f.tick(); } finally { console.warn = orig; }
+  assert.equal(db.notas.porId(n.id).estado, 'emitida');
+  assert.ok(av.some((l) => l.includes('RangeError')));
+});

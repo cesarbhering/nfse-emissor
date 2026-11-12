@@ -20,6 +20,14 @@ export function criarFila({
   let emTick = null;
   const certOk = () => Boolean(cert?.ok) && (cert.estado ? Boolean(cert.estado()?.ok) : true);
 
+  async function avisar(evento, nota) {
+    try {
+      await webhook.enfileirar(evento, nota);
+    } catch (e) {
+      console.warn(`[fila] webhook ${evento} falhou nota=${nota.id}: ${e?.name}`);
+    }
+  }
+
   async function finalizarEmitida(nota, { chaveAcesso, xmlNfse, numeroNfse }) {
     let atual = db.notas.atualizar(nota.id, {
       estado: 'emitida',
@@ -38,14 +46,14 @@ export function criarFila({
       // DANFSE e secundario: a nota ja esta emitida; nao reverter.
       console.warn(`[fila] danfse falhou nota=${nota.id}: ${e?.name}`);
     }
-    await webhook.enfileirar('nota.emitida', atual);
+    await avisar('nota.emitida', atual);
   }
 
   async function falhar(nota, msg, extra = {}) {
     const atual = db.notas.atualizar(nota.id, {
       estado: 'falhou', erro_msg: msg, proxima_tentativa_em: null, ...extra,
     });
-    await webhook.enfileirar('nota.falhou', atual);
+    await avisar('nota.falhou', atual);
   }
 
   async function falhaTransitoria(nota) {
@@ -53,9 +61,10 @@ export function criarFila({
     const t = agora();
     const idade = t.getTime() - new Date(nota.criado_em).getTime();
     if (tentativas >= MAX_TENTATIVAS || idade > MAX_IDADE_MS) {
-      if (nota.id_dps) {
+      const atualNota = db.notas.porId(nota.id);
+      if (atualNota?.id_dps) {
         try {
-          if (await recuperarSeExiste(nota)) return;
+          if (await recuperarSeExiste(atualNota)) return;
         } catch { /* sem resposta: segue para falhou */ }
       }
       return falhar(nota, 'limite de tentativas', { tentativas });
@@ -97,7 +106,7 @@ export function criarFila({
     const atual = db.notas.atualizar(nota.id, {
       estado: 'rejeitada', erro_codigo: r.codigo, erro_msg: r.mensagem, proxima_tentativa_em: null,
     });
-    await webhook.enfileirar('nota.rejeitada', atual);
+    await avisar('nota.rejeitada', atual);
   }
 
   async function processarUma(nota) {
