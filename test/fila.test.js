@@ -369,11 +369,24 @@ test('cancelamento transitorio fica cancelando com backoff', async () => {
   assert.equal(c.chamadas.consultarDps, 0);
 });
 
-test('cancelamento no limite de tentativas vira falhou sem recuperar como emitida', async () => {
+test('cancelamento no limite de tentativas vira cancelamento_rejeitado, sem recuperar como emitida', async () => {
   const c = cenario({ sefin: { enviarEvento: async () => { throw new ErroTransitorio('x'); } } });
   const n = notaCancelando(c);
   c.db.notas.atualizar(n.id, { tentativas: 9 });
   await c.fila.tick();
-  assert.equal(c.db.notas.porId(n.id).estado, 'falhou');
+  const r = c.db.notas.porId(n.id);
+  assert.equal(r.estado, 'cancelamento_rejeitado');
+  assert.equal(r.erro_msg, 'limite de tentativas');
   assert.equal(c.chamadas.consultarDps, 0);
+  assert.deepEqual(c.chamadas.webhook, [['nota.cancelamento_rejeitado', n.id]]);
+});
+
+test('erro inesperado no cancelamento vira cancelamento_rejeitado', async () => {
+  const c = cenario({ sefin: { enviarEvento: async () => { throw new TypeError('boom'); } } });
+  const n = notaCancelando(c);
+  await c.fila.tick();
+  const r = c.db.notas.porId(n.id);
+  assert.equal(r.estado, 'cancelamento_rejeitado');
+  assert.equal(r.erro_msg, 'TypeError');
+  assert.deepEqual(c.chamadas.webhook, [['nota.cancelamento_rejeitado', n.id]]);
 });

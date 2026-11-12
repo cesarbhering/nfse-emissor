@@ -1,21 +1,9 @@
+import { esc, dhBrasilia } from './xml-util.js';
+
 const NS = 'http://www.sped.fazenda.gov.br/nfse';
 const MOTIVO_PADRAO = 'Estorno do pagamento ao cliente';
 
-const esc = (s) =>
-  String(s ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&apos;');
-
 const digitos = (s) => String(s ?? '').replace(/\D/g, '');
-
-// America/Sao_Paulo, offset fixo -03:00
-function dhEvento(agora) {
-  const local = new Date(agora.getTime() - 3 * 3600 * 1000);
-  return local.toISOString().slice(0, 19) + '-03:00';
-}
 
 // xMotivo: 15..255 caracteres. Curto demais completa com o texto padrao; longo demais corta.
 function ajustarMotivo(motivo) {
@@ -42,7 +30,7 @@ export function montarEventoCancelamento({
     `<pedRegEvento versao="1.01" xmlns="${NS}"><infPedReg Id="${id}">` +
     `<tpAmb>${tpAmb}</tpAmb>` +
     `<verAplic>${esc(verAplic)}</verAplic>` +
-    `<dhEvento>${dhEvento(agora)}</dhEvento>` +
+    `<dhEvento>${dhBrasilia(agora)}</dhEvento>` +
     `<CNPJAutor>${cnpj}</CNPJAutor>` +
     `<chNFSe>${chave}</chNFSe>` +
     `<e101101><xDesc>Cancelamento de NFS-e</xDesc><cMotivo>9</cMotivo>` +

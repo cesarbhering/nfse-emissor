@@ -91,7 +91,10 @@ export function registrarRotasNotas(app, { db }) {
       return reply.code(409).send({ erro: 'estado_invalido', estado: n.estado });
     }
     const estado = n.estado === 'emitida' || n.estado === 'cancelamento_rejeitado' ? 'cancelando' : 'nao_emitir';
-    db.notas.atualizar(n.id, { estado, motivo_cancel: b.motivo });
+    db.notas.atualizar(n.id, {
+      estado, motivo_cancel: b.motivo,
+      ...(estado === 'cancelando' ? { tentativas: 0, proxima_tentativa_em: null } : {}),
+    });
     return reply.code(202).send({ id: n.id, estado });
   });
 

@@ -51,6 +51,13 @@ export function criarFila({
   }
 
   async function falhar(nota, msg, extra = {}) {
+    if (nota.estado === 'cancelando') {
+      // Nota emitida nunca vira falhou: o cancelamento e que nao se concluiu.
+      const rej = db.notas.atualizar(nota.id, {
+        estado: 'cancelamento_rejeitado', erro_msg: msg, proxima_tentativa_em: null, ...extra,
+      });
+      return avisar('nota.cancelamento_rejeitado', rej);
+    }
     const atual = db.notas.atualizar(nota.id, {
       estado: 'falhou', erro_msg: msg, proxima_tentativa_em: null, ...extra,
     });

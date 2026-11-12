@@ -141,6 +141,18 @@ test('cancelar emitida vira cancelando; cancelada 409; motivo obrigatorio', asyn
   assert.equal(r.statusCode, 409);
 });
 
+test('cancelar zera tentativas e proxima_tentativa_em da emissao', async () => {
+  const { app, db } = montar();
+  const { id } = (await criar(app)).json();
+  db.notas.atualizar(id, { estado: 'emitida', tentativas: 4, proxima_tentativa_em: '2030-01-01T00:00:00.000Z' });
+  const r = await app.inject({ method: 'POST', url: `/v1/notas/${id}/cancelar`, headers: H(), payload: { motivo: 'm' } });
+  assert.equal(r.statusCode, 202);
+  const n = db.notas.porId(id);
+  assert.equal(n.estado, 'cancelando');
+  assert.equal(n.tentativas, 0);
+  assert.equal(n.proxima_tentativa_em, null);
+});
+
 test('webhook so no proprio id', async () => {
   const { app, db, a, b } = montar();
   let r = await app.inject({ method: 'POST', url: `/v1/clientes/${b.id}/webhook`, headers: H(), payload: { url: 'https://x.test/h', segredo: 's' } });

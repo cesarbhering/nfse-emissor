@@ -1,20 +1,8 @@
+import { esc, dhBrasilia } from './xml-util.js';
+
 const NS = 'http://www.sped.fazenda.gov.br/nfse';
 
-const esc = (s) =>
-  String(s ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&apos;');
-
 const digitos = (s) => String(s ?? '').replace(/\D/g, '');
-
-// America/Sao_Paulo, offset fixo -03:00
-function dhEmi(agora) {
-  const local = new Date(agora.getTime() - 3 * 3600 * 1000);
-  return local.toISOString().slice(0, 19) + '-03:00';
-}
 
 export function montarDps({ nota, emitente, tpAmb, verAplic, agora }) {
   const cnpj = digitos(emitente.cnpj);
@@ -35,7 +23,7 @@ export function montarDps({ nota, emitente, tpAmb, verAplic, agora }) {
     `<?xml version="1.0" encoding="UTF-8"?>` +
     `<DPS versao="1.01" xmlns="${NS}"><infDPS Id="${idDps}">` +
     `<tpAmb>${tpAmb}</tpAmb>` +
-    `<dhEmi>${dhEmi(agora)}</dhEmi>` +
+    `<dhEmi>${dhBrasilia(agora)}</dhEmi>` +
     `<verAplic>${esc(verAplic)}</verAplic>` +
     `<serie>${esc(serie)}</serie>` +
     `<nDPS>${esc(numero)}</nDPS>` +
