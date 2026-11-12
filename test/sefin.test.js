@@ -116,3 +116,9 @@ test('enviarDps 400 com erros em PascalCase (Sefin real): rejeitada com Compleme
   assert.equal(r.codigo, 'E1235');
   assert.match(r.mensagem, /Falha no esquema XML.*finNFSe/);
 });
+
+test('enviarEvento 400 com `erro` (singular): rejeitada com o codigo', async () => {
+  pool.intercept({ path: `${PATH}/nfse/${CHAVE}/eventos`, method: 'POST' }).reply(400, JSON.stringify({ tipoAmbiente: 1, erro: [{ codigo: 'E0840', descricao: 'ja vinculado' }] }), JSON_H);
+  const r = await sefin.enviarEvento(CHAVE, '<evt/>');
+  assert.deepEqual(r, { tipo: 'rejeitada', codigo: 'E0840', mensagem: 'ja vinculado' });
+});

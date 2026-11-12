@@ -49,7 +49,9 @@ export function criarSefin({ baseUrl, cert, dispatcher }) {
   };
 
   function rejeicao(json) {
-    const e = json?.erros?.[0];
+    // DPS responde `erros`; a API de eventos responde `erro` (singular). Ambos sao listas.
+    const lista = json?.erros ?? json?.erro ?? json?.Erros;
+    const e = Array.isArray(lista) ? lista[0] : null;
     if (!e) return null;
     const descricao = e.descricao ?? e.Descricao ?? '';
     const complemento = e.complemento ?? e.Complemento;
