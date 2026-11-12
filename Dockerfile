@@ -18,5 +18,4 @@ ENV NODE_ENV=production
 ENV PORT=3000
 VOLUME ["/data"]
 EXPOSE 3000
-# Task 5 replaces this with: ["tini","--","sh","/app/entrypoint.sh"]
-ENTRYPOINT ["tini","--","node","src/server.js"]
+ENTRYPOINT ["tini","--","sh","/app/entrypoint.sh"]
