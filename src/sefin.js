@@ -50,7 +50,11 @@ export function criarSefin({ baseUrl, cert, dispatcher }) {
 
   function rejeicao(json) {
     const e = json?.erros?.[0];
-    return e ? { tipo: 'rejeitada', codigo: e.codigo, mensagem: e.descricao } : null;
+    if (!e) return null;
+    const descricao = e.descricao ?? e.Descricao ?? '';
+    const complemento = e.complemento ?? e.Complemento;
+    const mensagem = `${descricao} ${complemento ?? ''}`.trim().slice(0, 1000);
+    return { tipo: 'rejeitada', codigo: e.codigo ?? e.Codigo, mensagem };
   }
 
   async function postar(caminho, campo, xml, tipo) {

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { montarEventoCancelamento } from '../src/evento.js';
 
-const CHAVE = '3'.repeat(50);
+const CHAVE = '35503082112223330001810002700000000000112345678901';
 const base = (o = {}) => ({
   chaveAcesso: CHAVE, cnpjAutor: '11222333000181', tpAmb: 2, verAplic: 'nfse-emissor/0.1.0',
   motivo: 'Cliente pediu estorno do pagamento', agora: new Date('2026-11-12T15:30:00Z'), ...o,

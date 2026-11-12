@@ -36,6 +36,7 @@ test('vServ de 3990 centavos e 39.90 e dhEmi em -03:00', () => {
   assert.match(xml, /<vServ>39\.90<\/vServ>/);
   assert.match(xml, /<dhEmi>2026-11-12T12:30:00-03:00<\/dhEmi>/);
   assert.match(xml, /versao="1\.01"/);
+  assert.match(xml, /<tpEmit>1<\/tpEmit><finNFSe>0<\/finNFSe><cLocEmi>/);
 });
 
 test('tomador CPF e CNPJ', () => {

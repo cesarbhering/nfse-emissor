@@ -46,7 +46,7 @@ test('enviarDps 201: decodifica NFS-e e extrai nNFSe; corpo gzip+base64', async 
 test('enviarDps 400 com erros: rejeitada', async () => {
   pool.intercept({ path: `${PATH}/nfse`, method: 'POST' }).reply(400, fx('rejeitada.json'), JSON_H);
   assert.deepEqual(await sefin.enviarDps('<DPS/>'), {
-    tipo: 'rejeitada', codigo: 'E0014', mensagem: 'CNPJ do prestador invalido',
+    tipo: 'rejeitada', codigo: 'E0014', mensagem: 'CNPJ do prestador invalido campo emit/CNPJ',
   });
 });
 
@@ -96,4 +96,22 @@ test('consultarNfse: 200 devolve xmlNfse; outro status transitorio', async () =>
   assert.deepEqual(await sefin.consultarNfse(CHAVE), { xmlNfse: fx('nfse.xml') });
   pool.intercept({ path: p, method: 'GET' }).reply(404, '{}', JSON_H);
   await assert.rejects(sefin.consultarNfse(CHAVE), ErroTransitorio);
+});
+
+test('enviarDps 400 com erros em PascalCase (Sefin real): rejeitada com Complemento', async () => {
+  const corpo = {
+    tipoAmbiente: 2,
+    versaoAplicativo: 'SefinNacional_1.6.0',
+    idDPS: 'DPS355030821122233300018100027000000000000001',
+    erros: [{
+      Codigo: 'E1235',
+      Descricao: 'Falha no esquema XML do DF-e.',
+      Complemento: "The element 'infDPS' has invalid child element 'cLocEmi'. List of possible elements expected: 'cMotivoEmisTI, finNFSe'",
+    }],
+  };
+  pool.intercept({ path: `${PATH}/nfse`, method: 'POST' }).reply(400, JSON.stringify(corpo), JSON_H);
+  const r = await sefin.enviarDps('<DPS/>');
+  assert.equal(r.tipo, 'rejeitada');
+  assert.equal(r.codigo, 'E1235');
+  assert.match(r.mensagem, /Falha no esquema XML.*finNFSe/);
 });

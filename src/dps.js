@@ -29,6 +29,7 @@ export function montarDps({ nota, emitente, tpAmb, verAplic, agora }) {
     `<nDPS>${esc(numero)}</nDPS>` +
     `<dCompet>${esc(nota.competencia)}</dCompet>` +
     `<tpEmit>1</tpEmit>` +
+    `<finNFSe>0</finNFSe>` +
     `<cLocEmi>${codMun}</cLocEmi>` +
     `<prest><CNPJ>${cnpj}</CNPJ>${im}` +
     `<regTrib><opSimpNac>3</opSimpNac><regApTribSN>1</regApTribSN><regEspTrib>0</regEspTrib></regTrib></prest>` +
