@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""pc-nfse-check: looks at /v1/saude and the SQLite db, sends ONE summary e-mail (max 1/hour).
+
+Never prints or mails CPF/CNPJ/names: only counts and note ids/references.
+Always exits 0 (a timer must not flap). --dry-run prints instead of mailing.
+"""
+import argparse
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import time
+import urllib.request
+from datetime import datetime, timedelta, timezone
+
+DEST = "cesar.bhering@placacompleta.com.br"
+ESTADOS_NOVOS = ["falhou", "rejeitada", "sem_tomador", "aguardando_tomador", "cancelamento_rejeitado"]
+MAX_IDS = 10
+
+
+def iso(dt):
+    return dt.strftime("%Y-%m-%dT%H:%M:%S.") + "%03dZ" % (dt.microsecond // 1000)
+
+
+def carregar_estado(path):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def salvar_estado(path, estado):
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            json.dump(estado, f)
+    except OSError as e:
+        print("aviso: nao salvou estado: %s" % e, file=sys.stderr)
+
+
+def saude(url):
+    try:
+        with urllib.request.urlopen(url, timeout=10) as r:
+            return json.load(r), None
+    except Exception as e:  # noqa: BLE001
+        return None, e.__class__.__name__
+
+
+def itens_db(db_path, desde, agora):
+    """Returns {label: [(id, referencia)]}. Only ids and references, never tomador data."""
+    out = {}
+    con = sqlite3.connect("file:%s?mode=ro" % db_path, uri=True, timeout=5)
+    try:
+        corte = iso(agora - timedelta(hours=6))
+        rows = con.execute(
+            "SELECT id, referencia FROM notas WHERE estado='pendente' AND criado_em < ? ORDER BY criado_em",
+            (corte,),
+        ).fetchall()
+        if rows:
+            out["pendente ha mais de 6 h"] = rows
+        for est in ESTADOS_NOVOS:
+            q = "SELECT id, referencia FROM notas WHERE estado=?"
+            args = [est]
+            if desde:
+                q += " AND atualizado_em > ?"
+                args.append(desde)
+            rows = con.execute(q + " ORDER BY atualizado_em", args).fetchall()
+            if rows:
+                out[est] = rows
+    finally:
+        con.close()
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--url", default="http://127.0.0.1:8405/v1/saude")
+    ap.add_argument("--db", default="/opt/nfse-emissor/data/nfse.db")
+    ap.add_argument("--state", default="/var/lib/pc-nfse-check/estado.json")
+    ap.add_argument("--dry-run", action="store_true")
+    a = ap.parse_args()
+
+    agora = datetime.now(timezone.utc)
+    est = carregar_estado(a.state)
+    linhas, total = [], 0
+
+    s, erro = saude(a.url)
+    if s is None:
+        linhas.append("API fora do ar ou ilegivel em %s (%s)" % (a.url, erro))
+        total += 1
+    else:
+        c = s.get("certificado") or {}
+        if c.get("ok") is False:
+            linhas.append("Certificado com problema: ok=false (%s)" % c.get("motivo", "sem motivo"))
+            total += 1
+        if c.get("cnpj_confere") is False:
+            linhas.append("Certificado: CNPJ nao confere com NFSE_CNPJ")
+            total += 1
+        d = c.get("dias_para_vencer")
+        if isinstance(d, int) and d <= 60:
+            linhas.append("Certificado vence em %d dia(s)" % d)
+            total += 1
+
+    try:
+        itens = itens_db(a.db, est.get("ultimo_relatorio"), agora)
+    except Exception as e:  # noqa: BLE001
+        itens = {}
+        linhas.append("Nao consegui ler o banco %s (%s)" % (a.db, e.__class__.__name__))
+        total += 1
+    for label, rows in itens.items():
+        ids = ", ".join("%s (%s)" % (i, r) for i, r in rows[:MAX_IDS])
+        mais = " ... +%d" % (len(rows) - MAX_IDS) if len(rows) > MAX_IDS else ""
+        linhas.append("%s: %d -> %s%s" % (label, len(rows), ids, mais))
+        total += len(rows)
+
+    if not linhas:
+        print("nfse-check: nada para olhar")
+        return
+    assunto = "NFS-e: %d item(ns) para olhar" % total
+    corpo = "\n".join(linhas) + "\n\nAbrir: https://emissor.placacompleta.com.br/admin\n"
+    if a.dry_run:
+        print("Assunto: %s\n\n%s" % (assunto, corpo))
+        return
+    if time.time() - est.get("ultimo_envio_epoch", 0) < 3600:
+        print("nfse-check: ha itens, mas o ultimo e-mail foi ha menos de 1 h")
+        return
+    r = subprocess.run(["pc-mail", "--to", DEST, "--subject", assunto, "--body", corpo],
+                       capture_output=True, text=True)
+    if r.returncode == 0:
+        salvar_estado(a.state, {"ultimo_envio_epoch": time.time(), "ultimo_relatorio": iso(agora)})
+        print("nfse-check: e-mail enviado (%d item(ns))" % total)
+    else:
+        print("nfse-check: pc-mail falhou: %s" % r.stderr.strip()[:200], file=sys.stderr)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as e:  # noqa: BLE001
+        print("nfse-check: erro inesperado: %s" % e.__class__.__name__, file=sys.stderr)
+    sys.exit(0)

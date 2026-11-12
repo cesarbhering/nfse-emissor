@@ -1,0 +1,8 @@
+[Unit]
+Description=Checagem do nfse-emissor (saude, fila, certificado) com e-mail resumido
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/pc-nfse-check
+StateDirectory=pc-nfse-check
+Nice=10
