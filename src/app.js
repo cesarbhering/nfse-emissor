@@ -2,6 +2,7 @@ import Fastify from 'fastify';
 import { registrarAuth } from './auth.js';
 import { registrarRotasNotas } from './rotas/notas.js';
 import { registrarRotasArquivos } from './rotas/arquivos.js';
+import { registrarAdmin } from './admin.js';
 
 // deps = { db, cert, fila } (preenchidas por tarefas posteriores; {} aceito)
 export function construirApp(deps = {}) {
@@ -23,6 +24,7 @@ export function construirApp(deps = {}) {
   if (deps.db) {
     registrarRotasNotas(app, { db: deps.db });
     registrarRotasArquivos(app, { db: deps.db });
+    if (deps.config?.adminUser && deps.config?.adminSenha) registrarAdmin(app, { db: deps.db, config: deps.config });
   }
 
   return app;

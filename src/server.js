@@ -23,7 +23,7 @@ const fila = criarFila({ db, sefin, cert, config: cfg, gerarDanfse, webhook });
 if (carregado.ok) fila.iniciar(30000);
 webhook.iniciar(15000);
 
-const app = construirApp({ db, cert, fila, ambiente: cfg.ambiente });
+const app = construirApp({ db, cert, fila, ambiente: cfg.ambiente, config: cfg });
 
 for (const sinal of ['SIGTERM', 'SIGINT']) {
   process.once(sinal, async () => {

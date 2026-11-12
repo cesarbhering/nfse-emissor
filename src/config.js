@@ -49,6 +49,8 @@ export function config() {
     certSenha: e.NFSE_CERT_SENHA,
     dbPath: e.NFSE_DB_PATH,
     danfseDir: e.NFSE_DANFSE_DIR,
+    adminUser: e.NFSE_ADMIN_USER || '',
+    adminSenha: e.NFSE_ADMIN_SENHA || '',
     verAplic: e.NFSE_VER_APLIC || `nfse-emissor/${versaoPacote()}`,
   };
 }

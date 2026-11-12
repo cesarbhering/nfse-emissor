@@ -48,6 +48,9 @@ export function abrirDb(caminho, { serie = process.env.NFSE_SERIE || '27' } = {}
         'SELECT id, nome, ativo, webhook_url, webhook_segredo FROM clientes WHERE chave_hash = ?',
       ).get(hash);
     },
+    porNome(nome) {
+      return raw.prepare('SELECT id, nome, ativo, webhook_url, webhook_segredo FROM clientes WHERE nome = ?').get(nome);
+    },
     porId(id) {
       return raw.prepare('SELECT id, nome, ativo, webhook_url, webhook_segredo FROM clientes WHERE id = ?').get(id);
     },
@@ -113,6 +116,15 @@ export function abrirDb(caminho, { serie = process.env.NFSE_SERIE || '27' } = {}
       raw.prepare(`UPDATE notas SET ${chaves.map((k) => `${k} = ?`).join(', ')}, atualizado_em = ? WHERE id = ?`)
         .run(...valores, agora(), id);
       return porId(id);
+    },
+    listar({ estado, limite = 200 } = {}) {
+      return raw.prepare(`SELECT n.*, c.nome AS cliente_nome FROM notas n JOIN clientes c ON c.id = n.cliente_id
+        ${estado ? 'WHERE n.estado = ?' : ''} ORDER BY n.criado_em DESC, n.numero_dps DESC LIMIT ?`)
+        .all(...(estado ? [estado] : []), limite);
+    },
+    contarPorPrefixo(clienteId, prefixo) {
+      return raw.prepare('SELECT COUNT(*) AS n FROM notas WHERE cliente_id = ? AND substr(referencia, 1, ?) = ?')
+        .get(clienteId, prefixo.length, prefixo).n;
     },
     limparTomador(id) {
       raw.prepare('UPDATE notas SET tomador_doc = NULL, tomador_nome = NULL, atualizado_em = ? WHERE id = ?')

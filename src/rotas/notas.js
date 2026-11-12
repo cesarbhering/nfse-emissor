@@ -1,7 +1,5 @@
 import { validarDocumento } from '../documento.js';
-
-const ehTexto = (v, max) => typeof v === 'string' && v.length >= 1 && v.length <= max;
-const ehData = (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v));
+import { ehTexto, validarCorpoNota, criarNota, cancelarNota, definirTomador } from '../notas-servico.js';
 
 const invalido = (reply, campos) => reply.code(422).send({ erro: 'corpo_invalido', campos });
 
@@ -13,34 +11,10 @@ export function registrarRotasNotas(app, { db }) {
   const naoEncontrada = (reply) => reply.code(404).send({ erro: 'nao_encontrada' });
 
   app.post('/v1/notas', async (req, reply) => {
-    const b = req.body && typeof req.body === 'object' ? req.body : {};
-    const campos = [];
-    if (!ehTexto(b.referencia, 120)) campos.push('referencia');
-    if (!Number.isInteger(b.valor_centavos) || b.valor_centavos <= 0) campos.push('valor_centavos');
-    if (!ehData(b.competencia)) campos.push('competencia');
-    if (!ehTexto(b.descricao, 2000)) campos.push('descricao');
-    if (b.tomador != null && (typeof b.tomador !== 'object' || Array.isArray(b.tomador))) campos.push('tomador');
-    if (b.email != null && typeof b.email !== 'string') campos.push('email');
-    if (b.metadados != null && (typeof b.metadados !== 'object' || Array.isArray(b.metadados))) campos.push('metadados');
-    if (campos.length) return invalido(reply, campos);
-
-    const informouDoc = b.tomador?.documento != null && b.tomador.documento !== '';
-    const doc = informouDoc ? validarDocumento(b.tomador.documento) : null;
-    const nota = db.notas.criar({
-      clienteId: req.cliente.id,
-      referencia: b.referencia,
-      valorCentavos: b.valor_centavos,
-      competencia: b.competencia,
-      descricao: b.descricao,
-      tomadorDoc: doc?.digitos ?? null,
-      tomadorNome: doc ? (b.tomador.nome ?? null) : null,
-      email: b.email ?? null,
-      metadados: b.metadados ?? null,
-    });
-    let estado = nota.estado;
-    if (informouDoc && !doc && estado === 'aguardando_tomador') {
-      estado = db.notas.atualizar(nota.id, { estado: 'sem_tomador' }).estado;
-    }
+    const v = validarCorpoNota(req.body);
+    if (!v.ok) return invalido(reply, v.campos);
+    const nota = criarNota(db, req.cliente.id, v.dados);
+    const { estado } = nota;
     return reply.code(202).send({ id: nota.id, estado });
   });
 
@@ -74,11 +48,7 @@ export function registrarRotasNotas(app, { db }) {
     if (n.estado !== 'aguardando_tomador' && n.estado !== 'sem_tomador') {
       return reply.code(409).send({ erro: 'estado_invalido', estado: n.estado });
     }
-    db.raw.transaction(() => {
-      db.raw.prepare('UPDATE notas SET tomador_doc = ?, tomador_nome = ? WHERE id = ?')
-        .run(doc.digitos, b.nome, n.id);
-      db.notas.atualizar(n.id, { estado: 'pendente' });
-    })();
+    definirTomador(db, n, { documento: b.documento, nome: b.nome });
     return reply.code(202).send({ id: n.id, estado: 'pendente' });
   });
 
@@ -87,14 +57,9 @@ export function registrarRotasNotas(app, { db }) {
     if (!n) return naoEncontrada(reply);
     const b = req.body && typeof req.body === 'object' ? req.body : {};
     if (!ehTexto(b.motivo, 255)) return invalido(reply, ['motivo']);
-    if (n.estado === 'cancelada' || n.estado === 'nao_emitir' || n.estado === 'cancelando') {
-      return reply.code(409).send({ erro: 'estado_invalido', estado: n.estado });
-    }
-    const estado = n.estado === 'emitida' || n.estado === 'cancelamento_rejeitado' ? 'cancelando' : 'nao_emitir';
-    db.notas.atualizar(n.id, {
-      estado, motivo_cancel: b.motivo,
-      ...(estado === 'cancelando' ? { tentativas: 0, proxima_tentativa_em: null } : {}),
-    });
+    const r = cancelarNota(db, n, b.motivo);
+    if (!r.ok) return reply.code(r.status).send({ erro: 'estado_invalido', estado: n.estado });
+    const estado = r.nota.estado;
     return reply.code(202).send({ id: n.id, estado });
   });
 
