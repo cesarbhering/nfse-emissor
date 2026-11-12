@@ -6,6 +6,7 @@ import { carregarCert, estadoCert } from './cert.js';
 import { abrirDb } from './db.js';
 import { criarSefin } from './sefin.js';
 import { criarFila } from './fila.js';
+import { criarDanfse } from './danfse.js';
 
 const cfg = config();
 const carregado = carregarCert(process.env.NFSE_CERT_DIR || '/run/nfse');
@@ -14,7 +15,9 @@ const cert = { ...carregado, estado: () => estadoCert(carregado, cfg.cnpj) };
 mkdirSync(dirname(cfg.dbPath), { recursive: true });
 const db = abrirDb(cfg.dbPath, { serie: cfg.serie });
 const sefin = criarSefin({ baseUrl: cfg.baseUrl, cert });
-const fila = criarFila({ db, sefin, cert, config: cfg });
+mkdirSync(cfg.danfseDir, { recursive: true });
+const gerarDanfse = criarDanfse({ dir: cfg.danfseDir }).gerar;
+const fila = criarFila({ db, sefin, cert, config: cfg, gerarDanfse });
 if (carregado.ok) fila.iniciar(30000);
 
 const app = construirApp({ db, cert, fila, ambiente: cfg.ambiente });
