@@ -74,7 +74,9 @@ public without a login):
     ./ops/ligar-access.sh ingress   # tunnel ingress to http://localhost:8405, restarts cloudflared
 
 It reads host credentials from `/root/.cloudflare-acc-level.env` and `/root/.cloudflare-access.env`
-(outside the repo). Hostname, app name, service and e-mail list are variables at the top of the script.
+(outside the repo). Besides the tokens, those files must define `CF_ZONE_ID` (DNS zone of
+placacompleta.com.br) and `CF_TUNNEL_ID` (the tunnel UUID); the `dns` step fails with a clear message if unset.
+Hostname, app name, service and e-mail list are variables at the top of the script.
 It restarts cloudflared; never send it SIGHUP.
 
 ## API

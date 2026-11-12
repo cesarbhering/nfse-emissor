@@ -45,8 +45,8 @@ fi
 docker cp "${CONTAINER}:/tmp/nfse-backup.db" "$TMP_DB" 2>>"$LOG" || { log "ERRO: docker cp falhou"; exit 1; }
 docker exec "$CONTAINER" rm -f /tmp/nfse-backup.db 2>>"$LOG" || true
 
-gzip -9 -c "$TMP_DB" > "$TMP_GZ"
-BYTES=$(stat -c%s "$TMP_GZ")
+gzip -9 -c "$TMP_DB" > "$TMP_GZ" 2>>"$LOG" || { log "ERRO: gzip falhou"; exit 1; }
+BYTES=$(stat -c%s "$TMP_GZ") || { log "ERRO: stat do dump falhou"; exit 1; }
 if [[ "$BYTES" -lt 1000 ]]; then log "ERRO: dump suspeito (${BYTES} bytes)"; exit 1; fi
 log "dump OK ($(du -h "$TMP_GZ" | cut -f1)), enviando..."
 rclone copyto "$TMP_GZ" "R2:${R2_BUCKET}/${PREFIX}/db/${DB_NAME}" 2>>"$LOG" \
@@ -55,7 +55,7 @@ log "upload OK: R2:${R2_BUCKET}/${PREFIX}/db/${DB_NAME}"
 
 # DANFSe PDFs: full archive each run, uploaded under a timestamped name and never deleted.
 if [[ -d "$DANFSE_DIR" ]] && [[ -n "$(ls -A "$DANFSE_DIR" 2>/dev/null)" ]]; then
-  tar -czf "$TMP_TAR" -C "$DANFSE_DIR" .
+  tar -czf "$TMP_TAR" -C "$DANFSE_DIR" . 2>>"$LOG" || { log "ERRO: tar dos DANFSe falhou"; exit 1; }
   rclone copyto "$TMP_TAR" "R2:${R2_BUCKET}/${PREFIX}/danfse/${PDF_NAME}" 2>>"$LOG" \
     || { log "ERRO: upload dos DANFSe falhou"; exit 1; }
   log "upload OK: R2:${R2_BUCKET}/${PREFIX}/danfse/${PDF_NAME}"
@@ -64,6 +64,8 @@ else
 fi
 
 # retention applies ONLY to db dumps. Never touch ${PREFIX}/danfse/.
-DELETED=$(rclone delete --min-age "$RETENTION" "R2:${R2_BUCKET}/${PREFIX}/db/" -v 2>&1 | grep -c "Deleted" || true)
+DELETED_OUT=$(rclone delete --min-age "$RETENTION" "R2:${R2_BUCKET}/${PREFIX}/db/" -v 2>&1) \
+  || { echo "$DELETED_OUT" >>"$LOG"; log "ERRO: rclone delete (retencao) falhou"; exit 1; }
+DELETED=$(grep -c "Deleted" <<<"$DELETED_OUT" || true)
 log "retencao dumps (${RETENTION}): ${DELETED} removido(s)"
 log "backup concluido. Dumps no bucket: $(rclone lsf "R2:${R2_BUCKET}/${PREFIX}/db/" 2>/dev/null | wc -l)"

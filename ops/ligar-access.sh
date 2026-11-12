@@ -9,8 +9,9 @@ HOST="${HOST:-emissor.placacompleta.com.br}"
 APPNAME="${APPNAME:-Emissor NFS-e}"
 SERVICE="${SERVICE:-http://localhost:8405}"
 EMAILS="${EMAILS:-cesar.bhering@placacompleta.com.br cesarcbhering@gmail.com teamlead@placacompleta.com.br}"
-ZONE="${ZONE:-ca148f58e36d1effeee0243d61f3ec73}"
-TUN="${TUN:-d25a0229-41ee-4dae-9a23-cf1eb563a049}"
+ZONE="${CF_ZONE_ID:-}"
+TUN="${CF_TUNNEL_ID:-}"
+need(){ [ -n "$2" ] || { echo "ERRO: $1 nao definido (ponha em /root/.cloudflare-acc-level.env ou /root/.cloudflare-access.env)" >&2; exit 1; }; }
 API=https://api.cloudflare.com/client/v4
 A="$API/accounts/$CF_ACCOUNT_ID/access"
 ax(){ curl -s -H "Authorization: Bearer $CF_ACCESS_TOKEN" -H 'Content-Type: application/json' "$@"; }
@@ -35,6 +36,7 @@ access)
   ax "$A/apps/$APP" | python3 -c 'import sys,json;a=json.load(sys.stdin)["result"];print(a["domain"],a["session_duration"],a["allowed_idps"])'
   ;;
 dns)
+  need CF_ZONE_ID "$ZONE"; need CF_TUNNEL_ID "$TUN"
   curl -s -X POST -H "Authorization: Bearer $CF_API_TOKEN" -H 'Content-Type: application/json' "$API/zones/$ZONE/dns_records" \
     -d "{\"type\":\"CNAME\",\"name\":\"$HOST\",\"content\":\"$TUN.cfargotunnel.com\",\"proxied\":true,\"comment\":\"$APPNAME (atras do Access)\"}" \
     | python3 -c 'import sys,json;d=json.load(sys.stdin);print("DNS ok" if d["success"] else d["errors"])'
@@ -42,7 +44,8 @@ dns)
 ingress)
   C=/etc/cloudflared/config.yml
   grep -q "$HOST" $C && { echo "ja no ingress"; exit 0; }
-  cp $C $C.bak-$(date +%Y%m%d-%H%M)-emissor
+  BAK=$C.bak-$(date +%Y%m%d-%H%M)-emissor
+  cp $C "$BAK"
   HOST="$HOST" SERVICE="$SERVICE" APPNAME="$APPNAME" python3 - "$C" <<'PY'
 import os, sys
 p = sys.argv[1]; s = open(p).read()
@@ -50,7 +53,9 @@ bloco = "  # %s, atras do Cloudflare Access\n  - hostname: %s\n    service: %s\n
 assert s.count("  - service: http_status:404\n") == 1
 open(p, "w").write(s.replace("  - service: http_status:404\n", bloco))
 PY
-  cloudflared tunnel --config $C ingress validate
+  if ! cloudflared tunnel --config $C ingress validate; then
+    cp "$BAK" $C; echo "ERRO: ingress invalido, config restaurada de $BAK" >&2; exit 1
+  fi
   systemctl restart cloudflared      # NEVER SIGHUP/reload (drops the tunnel)
   sleep 8; systemctl is-active cloudflared
   for h in placacompleta.com.br www.placacompleta.com.br app.placacompleta.com.br staging.placacompleta.com.br $HOST; do

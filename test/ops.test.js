@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync, spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { construirApp } from '../src/app.js';
@@ -89,4 +89,24 @@ test('pc-nfse-check exits 0 and reports when the API is down', async () => {
   assert.equal(r.code, 0);
   assert.match(r.out, /NFS-e: 1 item\(ns\) para olhar/);
   assert.match(r.out, /API fora do ar/);
+});
+
+test('pc-nfse-check does not re-send a persistent condition until it changes or 24 h pass', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'nfse-check-'));
+  const dbPath = join(dir, 'nfse.db');
+  abrirDb(dbPath);
+  const state = join(dir, 'e.json');
+  const args = ['--dry-run', '--url', 'http://127.0.0.1:1/v1/saude', '--db', dbPath, '--state', state];
+  const r1 = await rodar(args);
+  assert.match(r1.out, /API fora do ar/);
+  const r2 = await rodar(args);
+  assert.equal(r2.code, 0);
+  assert.match(r2.out, /nada novo/);
+  assert.doesNotMatch(r2.out, /Assunto/);
+  const est = JSON.parse(readFileSync(state, 'utf8'));
+  for (const c of Object.values(est.condicoes)) c.epoch -= 25 * 3600;
+  est.ultimo_envio_epoch -= 25 * 3600;
+  writeFileSync(state, JSON.stringify(est));
+  const r3 = await rodar(args);
+  assert.match(r3.out, /API fora do ar/);
 });
