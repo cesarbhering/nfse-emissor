@@ -1,4 +1,6 @@
 import Fastify from 'fastify';
+import { registrarAuth } from './auth.js';
+import { registrarRotasNotas } from './rotas/notas.js';
 
 // deps = { db, cert, fila } (preenchidas por tarefas posteriores; {} aceito)
 export function construirApp(deps = {}) {
@@ -15,6 +17,9 @@ export function construirApp(deps = {}) {
     fila: deps.fila?.contagem?.() ?? { pendentes: 0, falhas: 0 },
     ultima_emissao: deps.db?.ultimaEmissao?.() ?? null,
   }));
+
+  registrarAuth(app, deps.db);
+  if (deps.db) registrarRotasNotas(app, { db: deps.db });
 
   return app;
 }
