@@ -31,7 +31,8 @@ paths:
       description: |
         Calling again with the same `referencia` returns the same nota (same `id`) with the
         state it currently has. Without `tomador` the nota is `aguardando_tomador`; with an invalid
-        document it is `sem_tomador`; with a valid one it is `pendente`.
+        document it is `sem_tomador`; with a valid one it is `pendente`, and then `tomador.nome`
+        (1 to 300 characters) is required (422 with `campos: ['tomador.nome']`).
       requestBody:
         required: true
         content:
@@ -133,8 +134,10 @@ paths:
     post:
       summary: Cancel a nota
       description: |
-        `emitida` or `cancelamento_rejeitado` becomes `cancelando` (event sent to Sefin by the queue);
-        any state not yet emitted becomes `nao_emitir`. `cancelada`, `cancelando` and `nao_emitir` answer 409.
+        `emitida` or `cancelamento_rejeitado` becomes `cancelando` (event sent to Sefin by the queue).
+        Any other state whose DPS was already sent (it has an internal DPS id) also becomes `cancelando`:
+        the queue asks Sefin whether the DPS became a nota and cancels it, or ends `nao_emitir` if it did not.
+        A nota never sent becomes `nao_emitir`. `cancelada`, `cancelando` and `nao_emitir` answer 409.
       parameters:
         - $ref: '#/components/parameters/NotaId'
       requestBody:
@@ -391,7 +394,5 @@ components:
           type: object
           properties:
             pendentes: { type: integer, description: pendente + cancelando }
-            falhas: { type: integer }
-            rejeitadas: { type: integer }
-            sem_tomador: { type: integer }
+            falhas: { type: integer, description: falhou + rejeitada }
         ultima_emissao: { type: string, format: date-time, nullable: true }
