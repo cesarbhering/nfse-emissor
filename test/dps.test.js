@@ -34,7 +34,7 @@ test('idDps tem 45 chars e layout correto', () => {
 test('vServ de 3990 centavos e 39.90 e dhEmi em -03:00', () => {
   const { xml } = montarDps(base());
   assert.match(xml, /<vServ>39\.90<\/vServ>/);
-  assert.match(xml, /<dhEmi>2026-11-12T12:30:00-03:00<\/dhEmi>/);
+  assert.match(xml, /<dhEmi>2026-11-12T12:29:00-03:00<\/dhEmi>/);
   assert.match(xml, /versao="1\.01"/);
   assert.match(xml, /<tpEmit>1<\/tpEmit><finNFSe>0<\/finNFSe><cLocEmi>/);
   const semFin = montarDps({ ...base(), finNFSe: false }).xml;
@@ -86,11 +86,22 @@ test('entradas invalidas lancam erro dps:', () => {
 
 test('dhEmi muda de dia ao converter para -03:00', () => {
   const { xml } = montarDps({ ...base(), agora: new Date('2026-11-12T01:30:00Z') });
-  assert.match(xml, /<dhEmi>2026-11-11T22:30:00-03:00<\/dhEmi>/);
+  assert.match(xml, /<dhEmi>2026-11-11T22:29:00-03:00<\/dhEmi>/);
 });
 
 test('sem nome do tomador nao monta DPS (nunca xNome "null")', () => {
   for (const tomador_nome of [null, undefined, '', '  ']) {
     assert.throws(() => montarDps(base({ tomador_nome })), /nome do tomador/);
   }
+});
+
+test('dhEmi is stamped 60 s before our clock (Sefin clock lag, E0008)', () => {
+  const { xml } = montarDps({ ...base({ competencia: '2026-11-29' }), agora: new Date('2026-11-29T15:18:07Z') });
+  assert.match(xml, /<dhEmi>2026-11-29T12:17:07-03:00<\/dhEmi>/);
+});
+
+test('margin never moves dhEmi to before the competence day', () => {
+  const { xml } = montarDps({ ...base({ competencia: '2026-11-30' }), agora: new Date('2026-11-30T03:00:20Z') });
+  assert.match(xml, /<dhEmi>2026-11-30T00:00:00-03:00<\/dhEmi>/);
+  assert.match(xml, /<dCompet>2026-11-30<\/dCompet>/);
 });

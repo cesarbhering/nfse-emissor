@@ -2,6 +2,18 @@ import { esc, dhBrasilia } from './xml-util.js';
 
 const NS = 'http://www.sped.fazenda.gov.br/nfse';
 
+// E0008: the Sefin rejects a DPS whose dhEmi is later than its own clock, and on 29/11/2026 that
+// clock ran ~7 s behind ours. Stamp the emission a margin earlier, but never before the competence day
+// (dCompet must not be later than dhEmi) and never later than our clock.
+const MARGEM_DHEMI_MS = 60 * 1000;
+
+export function instanteEmissao(agora, competencia) {
+  const recuado = agora.getTime() - MARGEM_DHEMI_MS;
+  const inicioDia = Date.parse(`${competencia}T00:00:00-03:00`);
+  if (Number.isNaN(inicioDia) || inicioDia <= recuado || inicioDia > agora.getTime()) return new Date(recuado);
+  return new Date(inicioDia);
+}
+
 const digitos = (s) => String(s ?? '').replace(/\D/g, '');
 
 export function montarDps({ nota, emitente, tpAmb, verAplic, agora, finNFSe = true }) {
@@ -27,7 +39,7 @@ export function montarDps({ nota, emitente, tpAmb, verAplic, agora, finNFSe = tr
     `<?xml version="1.0" encoding="UTF-8"?>` +
     `<DPS versao="1.01" xmlns="${NS}"><infDPS Id="${idDps}">` +
     `<tpAmb>${tpAmb}</tpAmb>` +
-    `<dhEmi>${dhBrasilia(agora)}</dhEmi>` +
+    `<dhEmi>${dhBrasilia(instanteEmissao(agora, nota.competencia))}</dhEmi>` +
     `<verAplic>${esc(verAplic)}</verAplic>` +
     `<serie>${esc(serie)}</serie>` +
     `<nDPS>${esc(numero)}</nDPS>` +
