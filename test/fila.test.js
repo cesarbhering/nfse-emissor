@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { abrirDb } from '../src/db.js';
 import { criarFila, atraso } from '../src/fila.js';
 import { ErroTransitorio } from '../src/sefin.js';
-import { cancelarNota } from '../src/notas-servico.js';
+import { cancelarNota, retryNote } from '../src/notas-servico.js';
 
 const config = {
   cnpj: '11222333000181', im: '', cTribNac: '170102', tpAmb: 2, verAplic: 'teste/1',
@@ -550,4 +550,57 @@ test('estorno durante um envio que da timeout nao vira falhou nem perde o cancel
   assert.equal(db.notas.porId(n.id).estado, 'cancelando');
   await fila.tick();
   assert.equal(db.notas.porId(n.id).estado, 'cancelada');
+});
+
+test('a rejected note retried from the panel checks Sefin first, resends the same signed DPS and is issued', async () => {
+  let rejeitar = true;
+  const enviados = [];
+  const { db, fila, nova, chamadas } = cenario({
+    sefin: {
+      enviarDps: async (xml) => {
+        enviados.push(xml);
+        return rejeitar
+          ? { tipo: 'rejeitada', codigo: 'E999', mensagem: 'Falha de acesso ao banco de dados' }
+          : { tipo: 'emitida', chaveAcesso: 'CH1', idDps: 'x', xmlNfse: XML_NFSE, numeroNfse: '42' };
+      },
+    },
+  });
+  const n = nova();
+  await fila.tick();
+  const rejeitada = db.notas.porId(n.id);
+  assert.equal(rejeitada.estado, 'rejeitada');
+
+  rejeitar = false;
+  const r = retryNote(db, rejeitada);
+  assert.equal(r.ok, true);
+  assert.equal(r.nota.estado, 'pendente');
+  assert.equal(r.nota.erro_codigo, null);
+  assert.equal(r.nota.erro_msg, null);
+  await fila.tick();
+
+  const final = db.notas.porId(n.id);
+  assert.equal(final.estado, 'emitida');
+  assert.equal(final.numero_nfse, '42');
+  assert.equal(enviados.length, 2);
+  assert.equal(enviados[1], enviados[0]);
+  assert.equal(chamadas.consultarDps, 1);
+  assert.deepEqual(chamadas.webhook.map(([ev]) => ev), ['nota.rejeitada', 'nota.emitida']);
+});
+
+test('retryNote: falhou goes back to pendente with attempts reset; any other state is 409', async () => {
+  const { db, nova } = cenario();
+  const n = nova();
+  db.notas.atualizar(n.id, {
+    estado: 'falhou', tentativas: 10, erro_msg: 'limite de tentativas', proxima_tentativa_em: '2026-11-02T00:00:00.000Z',
+  });
+  const r = retryNote(db, db.notas.porId(n.id));
+  assert.equal(r.ok, true);
+  assert.equal(r.nota.estado, 'pendente');
+  assert.equal(r.nota.tentativas, 0);
+  assert.equal(r.nota.proxima_tentativa_em, null);
+  assert.equal(r.nota.erro_msg, null);
+  for (const estado of ['pendente', 'emitida', 'cancelando', 'cancelada', 'cancelamento_rejeitado', 'nao_emitir', 'aguardando_tomador', 'sem_tomador']) {
+    db.notas.atualizar(n.id, { estado });
+    assert.deepEqual(retryNote(db, db.notas.porId(n.id)), { ok: false, status: 409 }, estado);
+  }
 });

@@ -43,11 +43,14 @@ function linha(n) {
   const cancelar = n.estado === 'emitida' || n.estado === 'cancelamento_rejeitado'
     ? `<form method="post" action="/admin/notas/${esc(n.id)}/cancelar"><input name="motivo" placeholder="motivo" maxlength="255" required> <button>Cancelar</button></form>`
     : '';
+  const retry = n.estado === 'rejeitada' || n.estado === 'falhou'
+    ? `<form method="post" action="/admin/notas/${esc(n.id)}/retry"><button>Tentar de novo</button></form>`
+    : '';
   const erro = [n.erro_codigo, n.erro_msg].filter(Boolean).join(': ');
   return `<tr><td>${esc(n.referencia)}<br><small>${esc(n.cliente_nome)}</small></td><td>${esc(n.numero_nfse)}</td>`
     + `<td>${esc(n.serie)}</td><td>${esc(n.estado)}</td><td class="num">${reais(n.valor_centavos)}</td>`
     + `<td>${esc(mascarar(documentoDaNota(n)))}</td><td>${dataHora(n.criado_em)}</td><td>${dataHora(n.emitida_em)}</td>`
-    + `<td>${dataHora(n.cancelada_em)}</td><td>${esc(erro)}</td><td>${links}</td><td>${cancelar}</td></tr>`;
+    + `<td>${dataHora(n.cancelada_em)}</td><td>${esc(erro)}</td><td>${links}</td><td>${cancelar}${retry}</td></tr>`;
 }
 
 export function paginaAdmin({ notas, estado = '', msg = '', erro = '', valores = {} }) {
@@ -70,7 +73,7 @@ ${msg ? `<p class="msg">${esc(msg)}</p>` : ''}${erro ? `<p class="msg erro">${es
 <button>Emitir</button></form></fieldset>
 <form method="get" action="/admin"><label>Estado <select name="estado">${opcoes}</select></label> <button>Filtrar</button></form>
 <table><thead><tr><th>Referência</th><th>Número</th><th>Série</th><th>Estado</th><th>Valor</th><th>Tomador</th>
-<th>Criada em</th><th>Emitida em</th><th>Cancelada em</th><th>Erro</th><th>Arquivos</th><th>Cancelar</th></tr></thead>
+<th>Criada em</th><th>Emitida em</th><th>Cancelada em</th><th>Erro</th><th>Arquivos</th><th>Ações</th></tr></thead>
 <tbody>${notas.map(linha).join('\n')}</tbody></table>
 </body></html>`;
 }

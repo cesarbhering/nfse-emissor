@@ -2,7 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { hashChave } from './auth.js';
 import { validarDocumento } from './documento.js';
-import { ehTexto, validarCorpoNota, criarNota, cancelarNota } from './notas-servico.js';
+import { ehTexto, validarCorpoNota, criarNota, cancelarNota, retryNote } from './notas-servico.js';
 import { paginaAdmin, DESCRICAO_PADRAO } from './admin-html.js';
 
 const sha = (s) => createHash('sha256').update(String(s)).digest();
@@ -93,6 +93,14 @@ export function registrarAdmin(app, { db, config }) {
     const r = cancelarNota(db, nota, motivo);
     if (!r.ok) return pagina(reply, r.status, { erro: `Nota no estado ${nota.estado} nao pode ser cancelada` });
     return voltar(reply, `Cancelamento de ${nota.referencia} solicitado (${r.nota.estado})`);
+  });
+
+  app.post('/admin/notas/:id/retry', async (req, reply) => {
+    const nota = db.notas.porId(req.params.id);
+    if (!nota) return reply.code(404).type('text/plain').send('nota nao encontrada');
+    const r = retryNote(db, nota);
+    if (!r.ok) return pagina(reply, r.status, { erro: `Nota no estado ${nota.estado} nao pode ser tentada de novo` });
+    return voltar(reply, `Nota ${nota.referencia} voltou para a fila (${r.nota.estado}); o envio sai em ate 30 segundos`);
   });
 
   const naoEncontrada = (reply) => reply.code(404).type('text/plain').send('nao encontrada');
