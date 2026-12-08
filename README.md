@@ -66,7 +66,9 @@ reachable as `http://nfse:3000` on the `coolify` network. There is no public por
 ### Admin area and Cloudflare Access exposure
 
 `/admin` (HTTP Basic, enabled only when both admin variables are set) lists every nota with a state
-filter, PDF/XML links, a cancel form and a "Nova nota" form (manual issuance, client `admin`,
+filter, PDF/XML links, a cancel form, a "Tentar de novo" button on `rejeitada` and `falhou` notas
+(puts the nota back in the queue as `pendente`, attempts reset; the queue checks Sefin for the DPS
+before resending the stored signed DPS) and a "Nova nota" form (manual issuance, client `admin`,
 reference `manual-YYYYMMDD-<n>`). It is exposed as `emissor.placacompleta.com.br` through the Cloudflare
 tunnel, behind Cloudflare Access (one-time PIN by e-mail). Keep Basic auth on as a second layer.
 
@@ -112,8 +114,8 @@ retried after 1 min, 5 min, 30 min and 2 h.
 | `sem_tomador` | Tomador document invalid | `pendente` via `/tomador` |
 | `pendente` | Queued for Sefin | `emitida`, `rejeitada`, `falhou`; cancel gives `nao_emitir` if the DPS was never sent, else `cancelando` |
 | `emitida` | Issued; XML and PDF stored | `cancelando` |
-| `rejeitada` | Sefin business rule refused (code kept); not retried | final |
-| `falhou` | Gave up after network/5xx retries | final, alert |
+| `rejeitada` | Sefin refused (code kept); not retried automatically | `pendente` via "Tentar de novo" in `/admin` |
+| `falhou` | Gave up after network/5xx retries | alert; `pendente` via "Tentar de novo" in `/admin` |
 | `cancelando` | Cancel queued. Without a chave the queue first asks Sefin (`GET /dps/{id}`) whether the DPS became a nota | `cancelada`, `cancelamento_rejeitado`, `nao_emitir` (DPS not found) |
 | `cancelada` | Cancelled at Sefin | final |
 | `cancelamento_rejeitado` | Sefin refused the event (for example deadline passed) | manual fiscal request; may retry cancel |

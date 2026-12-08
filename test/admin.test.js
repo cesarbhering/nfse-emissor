@@ -201,3 +201,38 @@ test('caminho com percent-encoding nao contorna a autenticacao', async () => {
   const r = await app.inject({ method: 'POST', url: `/%61dmin/notas/${emitida.id}/cancelar`, headers: { 'content-type': 'application/x-www-form-urlencoded' }, payload: 'motivo=x' });
   assert.ok(r.statusCode === 401 || r.statusCode === 404);
 });
+
+test('retry button only on rejeitada and falhou; POST requeues as pendente; other states 409; unknown note 404', async () => {
+  const { app, db, emitida, pendente, aguardando } = montar();
+  db.notas.atualizar(pendente.id, {
+    estado: 'rejeitada', erro_codigo: 'E999', erro_msg: 'Falha de acesso ao banco de dados', tentativas: 3,
+  });
+  db.notas.atualizar(aguardando.id, { estado: 'falhou', erro_msg: 'limite de tentativas', tentativas: 10 });
+  let r = await app.inject({ method: 'GET', url: '/admin', headers: AUTH });
+  assert.ok(r.body.includes(`/admin/notas/${pendente.id}/retry`));
+  assert.ok(r.body.includes(`/admin/notas/${aguardando.id}/retry`));
+  assert.ok(!r.body.includes(`/admin/notas/${emitida.id}/retry`));
+  assert.ok(r.body.includes('Tentar de novo'));
+
+  r = await app.inject({ method: 'POST', url: `/admin/notas/${pendente.id}/retry` });
+  assert.equal(r.statusCode, 401);
+  assert.equal(db.notas.porId(pendente.id).estado, 'rejeitada');
+
+  for (const nota of [pendente, aguardando]) {
+    r = await app.inject({ method: 'POST', url: `/admin/notas/${nota.id}/retry`, headers: FORM, payload: '' });
+    assert.equal(r.statusCode, 303);
+    assert.match(r.headers.location, /^\/admin\?msg=/);
+    const n = db.notas.porId(nota.id);
+    assert.equal(n.estado, 'pendente');
+    assert.equal(n.tentativas, 0);
+    assert.equal(n.proxima_tentativa_em, null);
+    assert.equal(n.erro_codigo, null);
+    assert.equal(n.erro_msg, null);
+  }
+
+  r = await app.inject({ method: 'POST', url: `/admin/notas/${emitida.id}/retry`, headers: FORM, payload: '' });
+  assert.equal(r.statusCode, 409);
+  assert.equal(db.notas.porId(emitida.id).estado, 'emitida');
+  r = await app.inject({ method: 'POST', url: '/admin/notas/inexistente/retry', headers: FORM, payload: '' });
+  assert.equal(r.statusCode, 404);
+});

@@ -56,6 +56,18 @@ export function cancelarNota(db, nota, motivo) {
   return { ok: true, nota: atualizada };
 }
 
+// Manual retry from the admin panel: a rejected note (e.g. E999, a Sefin database
+// failure) or one that ran out of attempts goes back to the queue. Safe against
+// duplicates: with id_dps set, the queue asks Sefin for the DPS before resending
+// the DPS that was already signed and stored.
+export function retryNote(db, nota) {
+  if (nota.estado !== 'rejeitada' && nota.estado !== 'falhou') return { ok: false, status: 409 };
+  const atualizada = db.notas.atualizar(nota.id, {
+    estado: 'pendente', tentativas: 0, proxima_tentativa_em: null, erro_codigo: null, erro_msg: null,
+  });
+  return { ok: true, nota: atualizada };
+}
+
 export function definirTomador(db, nota, { documento, nome }) {
   db.raw.transaction(() => {
     db.raw.prepare('UPDATE notas SET tomador_doc = ?, tomador_nome = ? WHERE id = ?')
